@@ -1,328 +1,336 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../../../core/clinical/result_level.dart';
+import '../../../core/constants/route_constants.dart';
+import '../../../core/localization/app_localizations.dart';
+import '../../../core/providers/navigation_provider.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_text_styles.dart';
+import '../../../data/models/v2/child.dart';
+import '../../../data/models/v2/followup.dart';
+import '../../../shared/widgets/clinical_widgets.dart';
+import '../../../shared/widgets/language_switcher.dart';
+import '../../baby/providers/baby_provider.dart';
+import '../../care/providers/care_provider.dart';
+import '../../records/screening_launcher.dart';
+import '../../records/widgets/child_card.dart';
 import '../providers/asha_provider.dart';
-import '../widgets/asha_id_badge_widget.dart';
-import '../widgets/village_tile_widget.dart';
-import '../widgets/asha_stats_card.dart';
-import 'package:infant_hearing_app/core/theme/app_colors.dart';
-import 'package:infant_hearing_app/core/theme/app_spacing.dart';
-import 'package:infant_hearing_app/core/theme/app_text_styles.dart';
-import 'package:infant_hearing_app/core/constants/route_constants.dart';
+import '../widgets/sync_status_card.dart';
+import 'asha_alerts_screen.dart';
 
-import 'package:infant_hearing_app/data/models/v2/child.dart';
-
+/// ASHA worker home: today's work list, programme numbers, quick actions
+/// and the infants that need attention first.
 class AshaDashboardScreen extends StatelessWidget {
   const AshaDashboardScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<AshaProvider>(
-      builder: (context, provider, _) {
-        final asha = provider.asha;
-        if (asha == null) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    final l = AppLocalizations.of(context);
+    final asha = context.watch<AshaProvider>().asha;
+    final babies = context.watch<BabyProvider>();
+    final care = context.watch<CareProvider>();
+    final nav = context.read<NavigationProvider>();
+    final children = babies.babies;
 
-        final villages = provider.children.map((c) => c.village).whereType<String>().toSet().toList();
+    int count(ResultLevel lv) =>
+        children.where((c) => ResultLevel.of(c.lastScreeningResult ?? c.status) == lv).length;
+    final screened = children.where((c) => c.lastScreeningDate != null).length;
 
-        return Scaffold(
-          backgroundColor: AppColors.background,
-          body: CustomScrollView(
-            physics: const BouncingScrollPhysics(),
-            slivers: [
-              // ── Medical Header ───────────────────────────────────────────
-              SliverAppBar(
-                expandedHeight: 140,
-                floating: true,
-                pinned: true,
-                elevation: 0,
-                backgroundColor: AppColors.surface,
-                flexibleSpace: FlexibleSpaceBar(
-                  background: Container(
-                    color: AppColors.surface,
-                    padding: const EdgeInsets.fromLTRB(AppSpacing.l, 60, AppSpacing.l, 0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Welcome back,',
-                                  style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.w700),
-                                ),
-                                Text(
-                                  asha.name,
-                                  style: AppTextStyles.h2,
-                                ),
-                              ],
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.logout_rounded, color: AppColors.error),
-                              onPressed: () {
-                                provider.logout();
-                              },
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+    final nextVisit = <String, Followup>{};
+    for (final f in care.openFollowups) {
+      nextVisit.putIfAbsent(f.childId, () => f);
+    }
+
+    // Needs attention: referred / monitor first, then infants over 1 month
+    // who were never screened (EHDI 1-month goal missed).
+    final attention = children.where((c) {
+      final lv = ResultLevel.of(c.lastScreeningResult ?? c.status);
+      if (lv == ResultLevel.refer || lv == ResultLevel.monitor) return true;
+      return c.lastScreeningDate == null && c.ageMonths >= 1;
+    }).toList()
+      ..sort((a, b) => ResultLevel.of(a.lastScreeningResult ?? a.status)
+          .priority
+          .compareTo(ResultLevel.of(b.lastScreeningResult ?? b.status).priority));
+
+    // Group villages case-insensitively ("Rampur" == "rampur").
+    final villages = <String, int>{};
+    final villageNames = <String, String>{};
+    for (final c in children) {
+      final v = (c.village ?? '').trim();
+      if (v.isEmpty) continue;
+      final key = v.toLowerCase();
+      villageNames.putIfAbsent(key, () => v);
+      villages[key] = (villages[key] ?? 0) + 1;
+    }
+    final alertCount = AshaAlertsScreen.countFor(babies, care);
+
+    return Scaffold(
+      body: CustomScrollView(
+        slivers: [
+          SliverAppBar(
+            pinned: true,
+            toolbarHeight: 72,
+            titleSpacing: AppSpacing.l,
+            title: Row(
+              children: [
+                ChildAvatar(name: asha?.name ?? 'A', size: 42),
+                const SizedBox(width: AppSpacing.m),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l.tr('ashaGreeting'), style: AppTextStyles.bodySmall),
+                      Text(asha?.name ?? '', style: AppTextStyles.h3, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ],
                   ),
                 ),
-              ),
-
-              SliverPadding(
-                padding: const EdgeInsets.all(AppSpacing.l),
-                sliver: SliverList(
-                  delegate: SliverChildListDelegate([
-                    // ── ID Badge ─────────────────────────────────────
-                    AshaIdBadgeWidget(asha: asha).animate().fadeIn().slideY(begin: 0.1),
-                    
-                    const SizedBox(height: AppSpacing.xl),
-
-                    // ── Quick Stats Grid ──────────────────────────────
-                    Text(
-                      'SCREENING SUMMARY',
-                      style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.w800, letterSpacing: 1.2),
-                    ),
-                    const SizedBox(height: AppSpacing.m),
-                    GridView.count(
-                      crossAxisCount: 2,
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      crossAxisSpacing: AppSpacing.m,
-                      mainAxisSpacing: AppSpacing.m,
-                      childAspectRatio: 1.6,
-                      children: [
-                        AshaStatsCard(
-                          label: 'Total Babies',
-                          value: provider.stats['total'].toString(),
-                          icon: Icons.child_care_rounded,
-                          color: AppColors.primary,
-                        ),
-                        AshaStatsCard(
-                          label: 'Completed',
-                          value: provider.stats['completed'].toString(),
-                          icon: Icons.check_circle_rounded,
-                          color: AppColors.success,
-                        ),
-                        AshaStatsCard(
-                          label: 'Pending',
-                          value: provider.stats['pending'].toString(),
-                          icon: Icons.pending_actions_rounded,
-                          color: AppColors.warning,
-                        ),
-                        AshaStatsCard(
-                          label: 'Referrals',
-                          value: provider.stats['referrals'].toString(),
-                          icon: Icons.error_outline_rounded,
-                          color: AppColors.error,
-                        ),
-                      ],
-                    ).animate().fadeIn(delay: 200.ms),
-
-                    const SizedBox(height: AppSpacing.xl),
-
-                    // ── Quick Actions ────────────────────────────────
-                    Text(
-                      'QUICK ACTIONS',
-                      style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.w800, letterSpacing: 1.2),
-                    ),
-                    const SizedBox(height: AppSpacing.m),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _QuickActionButton(
-                            icon: Icons.person_add_alt_1_rounded,
-                            label: 'Register Baby',
-                            onTap: () => context.push(RouteConstants.ashaBatchRegistration),
-                            color: AppColors.primary,
-                          ),
-                        ),
-                        const SizedBox(width: AppSpacing.m),
-                        Expanded(
-                          child: _QuickActionButton(
-                            icon: Icons.sync_rounded,
-                            label: 'Sync Data',
-                            onTap: () {},
-                            color: AppColors.secondary,
-                          ),
-                        ),
-                      ],
-                    ).animate().fadeIn(delay: 400.ms),
-
-                    const SizedBox(height: AppSpacing.xl),
-
-                    // ── Pending Screenings ────────────────────────────
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'PENDING SCREENINGS',
-                          style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.w800, letterSpacing: 1.2),
-                        ),
-                        TextButton(
-                          onPressed: () {},
-                          child: const Text('View All'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.s),
-                    if (provider.children.where((c) => c.status == 'new').isEmpty)
-                      _buildEmptyState('No pending screenings')
-                    else
-                      ...provider.children.where((c) => c.status == 'new').take(3).map((infant) => _PendingInfantCard(infant: infant)),
-
-                    const SizedBox(height: AppSpacing.xl),
-
-                    // ── Village List ──────────────────────────────────
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'ASSIGNED VILLAGES',
-                          style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.w800, letterSpacing: 1.2),
-                        ),
-                        Text(
-                          '${villages.length} Total',
-                          style: AppTextStyles.caption,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.m),
-                    ...villages.map((village) => Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: VillageTileWidget(
-                            villageName: village,
-                            infantCount: provider.children.where((c) => c.village == village).length,
-                            onTap: () => context.push(
-                              RouteConstants.ashaVillage,
-                              extra: {'village': village},
-                            ),
-                          ).animate().fadeIn(delay: 600.ms).slideX(begin: 0.05),
-                        )),
-
-                    const SizedBox(height: AppSpacing.xxxxl),
-                  ]),
+              ],
+            ),
+            actions: [
+              IconButton(
+                tooltip: l.tr('alertsTitle'),
+                onPressed: () => context.push(RouteConstants.ashaNotifications),
+                icon: Badge(
+                  isLabelVisible: alertCount > 0,
+                  label: Text('$alertCount'),
+                  child: const Icon(Icons.notifications_outlined),
                 ),
               ),
+              const LanguagePopupButton(),
+              const SizedBox(width: AppSpacing.s),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: () {},
-            label: const Text('Emergency Referral'),
-            icon: const Icon(Icons.emergency_rounded),
-            backgroundColor: AppColors.error,
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(AppSpacing.l, AppSpacing.s, AppSpacing.l, AppSpacing.xxxl),
+            sliver: SliverList.list(
+              children: [
+                if (asha != null) _IdStrip(ashaId: asha.ashaId, phc: asha.phc, village: asha.village, district: asha.district),
+                const SizedBox(height: AppSpacing.m),
+                const SyncStatusCard(),
+                const SizedBox(height: AppSpacing.m),
+                _TodayCard(
+                  overdue: care.overdue.length,
+                  today: care.dueToday.length,
+                  week: care.upcoming().length - care.dueToday.length,
+                  referrals: care.openReferrals.where((r) => r.isPending).length,
+                  onOpen: () => nav.setIndex(2),
+                ),
+                const SizedBox(height: AppSpacing.l),
+                SectionHeader(title: l.tr('programmeNumbers')),
+                GridView.count(
+                  crossAxisCount: 2,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: AppSpacing.s,
+                  crossAxisSpacing: AppSpacing.s,
+                  childAspectRatio: 1.9,
+                  children: [
+                    MetricTile(
+                      label: l.tr('metricRegistered'),
+                      value: '${children.length}',
+                      icon: Icons.child_care_rounded,
+                      onTap: () => nav.setIndex(1),
+                    ),
+                    MetricTile(
+                      label: l.tr('metricScreened'),
+                      value: '$screened',
+                      icon: Icons.fact_check_rounded,
+                      color: AppColors.secondary,
+                      onTap: () => nav.setIndex(1),
+                    ),
+                    MetricTile(
+                      label: l.tr('metricMonitor'),
+                      value: '${count(ResultLevel.monitor)}',
+                      icon: ResultLevel.monitor.icon,
+                      color: AppColors.warning,
+                      onTap: () => nav.setIndex(1),
+                    ),
+                    MetricTile(
+                      label: l.tr('metricReferred'),
+                      value: '${count(ResultLevel.refer)}',
+                      icon: ResultLevel.refer.icon,
+                      color: AppColors.error,
+                      onTap: () => nav.setIndex(2),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.l),
+                SectionHeader(title: l.tr('quickActions')),
+                ActionTile(
+                  icon: Icons.person_add_alt_1_rounded,
+                  title: l.tr('registerBaby'),
+                  subtitle: l.tr('registerBabySub'),
+                  onTap: () => context.push(RouteConstants.babyProfile),
+                ),
+                const SizedBox(height: AppSpacing.s),
+                ActionTile(
+                  icon: Icons.groups_rounded,
+                  title: l.tr('campRegistration'),
+                  subtitle: l.tr('campRegistrationSub'),
+                  color: AppColors.secondary,
+                  onTap: () => context.push(RouteConstants.ashaBatchRegistration),
+                ),
+                const SizedBox(height: AppSpacing.s),
+                ActionTile(
+                  icon: Icons.assignment_turned_in_rounded,
+                  title: l.tr('myScreenings'),
+                  subtitle: l.tr('myScreeningsSub'),
+                  color: AppColors.primary,
+                  onTap: () => context.push(RouteConstants.ashaScreeningHistory),
+                ),
+                const SizedBox(height: AppSpacing.s),
+                ActionTile(
+                  icon: Icons.insert_chart_outlined_rounded,
+                  title: l.tr('monthlyReport'),
+                  subtitle: l.tr('monthlyReportSub'),
+                  color: AppColors.accent,
+                  onTap: () => context.push(RouteConstants.ashaAshaReport),
+                ),
+                const SizedBox(height: AppSpacing.s),
+                ActionTile(
+                  icon: Icons.menu_book_rounded,
+                  title: l.tr('toolLearn'),
+                  subtitle: l.tr('toolLearnSubAsha'),
+                  color: AppColors.success,
+                  onTap: () => context.push(RouteConstants.medicalInsights),
+                ),
+                const SizedBox(height: AppSpacing.l),
+                SectionHeader(
+                  title: l.tr('needsAttention'),
+                  actionLabel: attention.length > 5 ? l.tr('viewAll') : null,
+                  onAction: () => nav.setIndex(1),
+                ),
+                if (!babies.isLoaded && !babies.loadTimedOut && children.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(AppSpacing.l),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (children.isEmpty)
+                  NoticeBanner(
+                    message: l.tr('ashaNoChildren'),
+                    actionLabel: l.tr('registerBaby'),
+                    onAction: () => context.push(RouteConstants.babyProfile),
+                  )
+                else if (attention.isEmpty)
+                  NoticeBanner(level: NoticeLevel.success, message: l.tr('nothingNeedsAttention'))
+                else
+                  for (final Child c in attention.take(5)) ...[
+                    ChildCard(
+                      child: c,
+                      nextVisit: nextVisit[c.childId],
+                      showParent: true,
+                      onTap: () => ScreeningLauncher.detail(context, c),
+                    ),
+                    const SizedBox(height: AppSpacing.s),
+                  ],
+                if (villages.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.l),
+                  SectionHeader(title: l.tr('myVillages')),
+                  Wrap(
+                    spacing: AppSpacing.s,
+                    runSpacing: AppSpacing.s,
+                    children: [
+                      for (final e in villages.entries)
+                        ActionChip(
+                          avatar: const Icon(Icons.location_on_outlined, size: 18),
+                          label: Text('${villageNames[e.key]} (${e.value})'),
+                          onPressed: () => context.push(RouteConstants.ashaVillage, extra: {'village': villageNames[e.key]}),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.xl),
+                const ScreeningDisclaimer(),
+              ],
+            ),
           ),
-        );
-      },
-    );
-  }
-
-  Widget _buildEmptyState(String message) {
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.xl),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusL),
-        border: Border.all(color: AppColors.border.withValues(alpha: 0.5)),
-      ),
-      child: Center(
-        child: Column(
-          children: [
-            const Icon(Icons.inbox_rounded, color: AppColors.textHint, size: 32),
-            const SizedBox(height: AppSpacing.s),
-            Text(message, style: AppTextStyles.bodyMedium),
-          ],
-        ),
+        ],
       ),
     );
   }
 }
 
-class _QuickActionButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final Color color;
+class _IdStrip extends StatelessWidget {
+  final String? ashaId;
+  final String? phc;
+  final String? village;
+  final String? district;
+  const _IdStrip({this.ashaId, this.phc, this.village, this.district});
 
-  const _QuickActionButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    required this.color,
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final parts = [
+      if ((ashaId ?? '').isNotEmpty) '${l.tr('ashaIdLabel')}: $ashaId',
+      if ((phc ?? '').isNotEmpty) phc!,
+      if ((village ?? '').isNotEmpty) village!,
+      if ((district ?? '').isNotEmpty) district!,
+    ];
+    if (parts.isEmpty) return const SizedBox.shrink();
+    return Row(
+      children: [
+        const Icon(Icons.badge_outlined, size: 16, color: AppColors.textHint),
+        const SizedBox(width: 6),
+        Expanded(child: Text(parts.join(' · '), style: AppTextStyles.bodySmall)),
+      ],
+    );
+  }
+}
+
+class _TodayCard extends StatelessWidget {
+  final int overdue;
+  final int today;
+  final int week;
+  final int referrals;
+  final VoidCallback onOpen;
+
+  const _TodayCard({
+    required this.overdue,
+    required this.today,
+    required this.week,
+    required this.referrals,
+    required this.onOpen,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(AppSpacing.radiusL),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.l),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(AppSpacing.radiusL),
-          border: Border.all(color: color.withValues(alpha: 0.2)),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, color: color, size: 28),
-            const SizedBox(height: AppSpacing.s),
-            Text(
-              label,
-              style: AppTextStyles.subheading2.copyWith(color: color, fontSize: 12),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PendingInfantCard extends StatelessWidget {
-  final Child infant;
-  const _PendingInfantCard({required this.infant});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: AppSpacing.s),
-      padding: const EdgeInsets.all(AppSpacing.m),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusL),
-        border: Border.all(color: AppColors.border.withValues(alpha: 0.5)),
-      ),
-      child: Row(
+    final l = AppLocalizations.of(context);
+    Widget stat(String label, int n, Color color) => Expanded(
+          child: Column(
+            children: [
+              Text('$n', style: AppTextStyles.h2.copyWith(color: n > 0 ? color : AppColors.textHint)),
+              Text(label, textAlign: TextAlign.center, style: AppTextStyles.bodySmall),
+            ],
+          ),
+        );
+    return ClinicalCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          CircleAvatar(
-            backgroundColor: AppColors.primary.withValues(alpha: 0.1),
-            child: Text(infant.name[0], style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold)),
+          Row(
+            children: [
+              const Icon(Icons.today_rounded, color: AppColors.primary),
+              const SizedBox(width: AppSpacing.s),
+              Expanded(child: Text(l.tr('todaysWork'), style: AppTextStyles.subheading1)),
+            ],
           ),
-          const SizedBox(width: AppSpacing.m),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(infant.name, style: AppTextStyles.subheading1),
-                Text('Age: ${infant.ageMonths} months • ${infant.gender}', style: AppTextStyles.caption),
-              ],
-            ),
+          const SizedBox(height: AppSpacing.m),
+          Row(
+            children: [
+              stat(l.tr('groupOverdue'), overdue, AppColors.error),
+              stat(l.tr('groupToday'), today, AppColors.warning),
+              stat(l.tr('groupThisWeek'), week < 0 ? 0 : week, AppColors.primary),
+              stat(l.tr('pendingReferrals'), referrals, AppColors.error),
+            ],
           ),
-          ElevatedButton(
-            onPressed: () => context.push( 
-              RouteConstants.ashaInfantDetail,
-              extra: {'infant': infant},
-            ),
-            style: ElevatedButton.styleFrom(
-              minimumSize: const Size(80, 36),
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m),
-            ),
-            child: const Text('Start', style: TextStyle(fontSize: 12)),
+          const SizedBox(height: AppSpacing.m),
+          FilledButton.icon(
+            onPressed: onOpen,
+            icon: const Icon(Icons.event_note_rounded),
+            label: Text(l.tr('openWorkList')),
           ),
         ],
       ),

@@ -3,162 +3,170 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import '../domain/boa_models.dart';
 
-/// BOA Audio Service — Clinical-grade stimulus playback.
+/// BOA stimulus playback (3-second tone or voice at 45 / 70 / 90 dB).
 ///
-/// KEY FIXES:
-/// 1. Own dedicated AudioPlayer (not shared singleton) so disposal is guaranteed.
-/// 2. stop() is always called on screen exit via dispose().
-/// 3. Stimulus duration is controlled by a Completer tied to the player's
-///    onPlayerComplete stream — not a blind Timer that can outlive the audio.
-/// 4. No overlapping playback: always stop() before play().
-/// 5. Silent catch trials are a genuine pause with the same duration as real trials.
-/// 6. FIXED: onLog listener leak — only subscribe once.
-/// 7. FIXED: Preload uses setSource once per asset without playing.
+/// WHY IT IS BUILT THIS WAY — the earlier version was silent on phones:
+/// 1. It switched ONE low-latency (Android SoundPool) player between six
+///    files. On a switch the player reused a stale "loaded" flag and then
+///    waited for a "loaded" event that never came, so nothing played.
+/// 2. It asked Android for exclusive audio focus. When focus was not
+///    granted, the audio library silently never started playback.
+///
+/// Now every sound file has its OWN player (standard Android MediaPlayer),
+/// loaded once; no audio focus is requested; and after starting, the
+/// playback position is checked so a silent failure is reported instead of
+/// being mistaken for "the baby did not react".
 class BoaAudioService {
-  // Each BoaController instance gets its OWN player — never shared.
-  final AudioPlayer _player = AudioPlayer();
-  StreamSubscription<void>? _completionSub;
-  StreamSubscription<String>? _logSub;
+  final Map<String, AudioPlayer> _players = {};
+  AudioPlayer? _current;
+  Future<void>? _loading;
   bool _disposed = false;
-  bool _preloaded = false;
-
-  static const String _file45db = 'audio/boa_45db.wav'; // relative to assets/
-  static const String _file70db = 'audio/boa_70db.wav';
-  static const String _file90db = 'audio/boa_90db.wav';
 
   /// Stimulus duration per JNMC protocol: 3 seconds.
   static const Duration stimulusDuration = Duration(seconds: 3);
 
-  /// Preload all BOA assets into AudioPlayer cache for zero-latency playback.
-  Future<void> preloadAssets() async {
-    if (_disposed || _preloaded) return;
+  static const String _tone45 = 'audio/boa_45db.wav'; // relative to assets/
+  static const String _tone70 = 'audio/boa_70db.wav';
+  static const String _tone90 = 'audio/boa_90db.wav';
+  // Spoken "ba ba ba": same 3 s and the same level steps as the tones
+  // (made by tool/make_voice_stimuli.py).
+  static const String _voice45 = 'audio/boa_voice_45db.wav';
+  static const String _voice70 = 'audio/boa_voice_70db.wav';
+  static const String _voice90 = 'audio/boa_voice_90db.wav';
+
+  /// The sound file (relative to assets/) for a stimulus and level.
+  static String assetFor(BoaFrequency frequency, BoaDbLevel level) {
+    final voice = frequency == BoaFrequency.voice;
+    switch (level) {
+      case BoaDbLevel.db45: return voice ? _voice45 : _tone45;
+      case BoaDbLevel.db70: return voice ? _voice70 : _tone70;
+      case BoaDbLevel.db90: return voice ? _voice90 : _tone90;
+    }
+  }
+
+  static final AudioContext _audioContext = AudioContext(
+    android: const AudioContextAndroid(
+      usageType: AndroidUsageType.media,       // the media volume (set to max during the test)
+      contentType: AndroidContentType.music,
+      audioFocus: AndroidAudioFocus.none,      // never wait for (or lose) audio focus
+    ),
+    iOS: AudioContextIOS(category: AVAudioSessionCategory.playback),
+  );
+
+  /// Loads all six sounds once (safe to call again; later calls wait for it).
+  Future<void> preloadAssets() => _loading ??= _loadAll();
+
+  Future<void> _loadAll() async {
+    for (final f in const [BoaFrequency.freq1kHz, BoaFrequency.voice]) {
+      for (final l in BoaDbLevel.values) {
+        await _load(assetFor(f, l));
+      }
+    }
+  }
+
+  Future<AudioPlayer?> _load(String path) async {
+    final existing = _players[path];
+    if (existing != null) return existing;
+    if (_disposed) return null;
+    final p = AudioPlayer();
     try {
-      await _player.setReleaseMode(ReleaseMode.stop);
-      await _player.setPlayerMode(PlayerMode.lowLatency);
-      await _player.setAudioContext(
-        AudioContext(
-          android: const AudioContextAndroid(
-            usageType: AndroidUsageType.media,
-            contentType: AndroidContentType.music,
-            audioFocus: AndroidAudioFocus.gainTransientExclusive,
-          ),
-          iOS: AudioContextIOS(
-            category: AVAudioSessionCategory.playback,
-            options: const {AVAudioSessionOptions.defaultToSpeaker},
-          ),
-        ),
-      );
+      await p.setAudioContext(_audioContext);
+      await p.setReleaseMode(ReleaseMode.stop); // keeps the file loaded after playing
+      await p.setVolume(1.0);
+      await p.setSource(AssetSource(path));
+      _players[path] = p;
+      return p;
+    } catch (e) {
+      debugPrint('[BoaAudio] could not load $path: $e');
+      await p.dispose();
+      return null;
+    }
+  }
 
-      // Subscribe to log stream ONCE (not per-play-call)
-      _logSub?.cancel();
-      _logSub = _player.onLog.listen(
-        (msg) => debugPrint('[BoaAudio LOG] $msg'),
-      );
+  /// Plays the stimulus for [dbLevel]: the warble tone, or the voice when
+  /// [frequency] is [BoaFrequency.voice]. Completes when the 3 s are over.
+  ///
+  /// [onStarted] fires as soon as playback starts, to timestamp the stimulus
+  /// onset. Returns false if the phone did not play the sound.
+  Future<bool> playStimulus(BoaFrequency frequency, BoaDbLevel dbLevel,
+      {void Function()? onStarted}) async {
+    if (_disposed) return false;
+    await preloadAssets();
+    await stop();
+    final path = assetFor(frequency, dbLevel);
+    final p = _players[path] ?? await _load(path);
+    if (p == null || _disposed) return false;
 
-      // Warm up each asset by setting source (won't play until play() called)
-      for (final path in [_file45db, _file70db, _file90db]) {
-        try {
-          await _player.setSource(AssetSource(path));
-          await _player.stop(); // Reset after warming
-          debugPrint('[BoaAudio] Warmed up: $path');
-        } catch (e) {
-          debugPrint('[BoaAudio] Preload warning for $path: $e');
+    final done = Completer<void>();
+    final sub = p.onPlayerComplete.listen((_) {
+      if (!done.isCompleted) done.complete();
+    });
+    try {
+      _current = p;
+      await p.seek(Duration.zero);
+      await p.resume();
+      onStarted?.call();
+
+      if (!await _isAdvancing(p)) {
+        // One retry: some phones need a second start after waking the output.
+        await p.stop();
+        await p.resume();
+        onStarted?.call();
+        if (!await _isAdvancing(p)) {
+          debugPrint('[BoaAudio] ✗ $path did not start playing');
+          return false;
         }
       }
-      _preloaded = true;
-      debugPrint('[BoaAudio] All 3 assets preloaded successfully.');
+      debugPrint('[BoaAudio] ▶ playing ${dbLevel.label} ${frequency.label}');
+      await done.future.timeout(stimulusDuration + const Duration(milliseconds: 700),
+          onTimeout: () {});
+      return true;
     } catch (e) {
-      debugPrint('[BoaAudio] Preload error: $e');
+      debugPrint('[BoaAudio] ✗ play error for $path: $e');
+      return false;
+    } finally {
+      await sub.cancel();
+      if (identical(_current, p)) {
+        try {
+          await p.stop();
+        } catch (_) {}
+        _current = null;
+      }
     }
   }
 
-  /// Play the calibrated stimulus for the given dB level.
-  /// Returns a Future that completes when the audio finishes OR [stimulusDuration]
-  /// elapses — whichever comes first. This prevents the controller from hanging
-  /// if the file is corrupt.
-  Future<void> playStimulus(BoaFrequency frequency, BoaDbLevel dbLevel) async {
-    if (_disposed) return;
-
-    await _stop(); // Guarantee no overlap
-
-    final assetPath = _assetPath(dbLevel);
-    debugPrint('[BoaAudio] ▶ Playing ${dbLevel.label} via $assetPath');
-
-    final completer = Completer<void>();
-
-    // Cancel any previous completion listener
-    await _completionSub?.cancel();
-    _completionSub = _player.onPlayerComplete.listen((_) {
-      debugPrint('[BoaAudio] ✓ Playback completed naturally');
-      if (!completer.isCompleted) completer.complete();
-    });
-
-    try {
-      // Always set volume to max for calibrated playback
-      await _player.setVolume(1.0);
-
-      // Set source first, then play for reliable sync
-      await _player.setSource(AssetSource(assetPath));
-      await _player.resume(); // resume after setSource is more reliable than play()
-
-      debugPrint('[BoaAudio] Player state after resume: ${_player.state}');
-    } catch (e) {
-      debugPrint('[BoaAudio] ✗ Play error: $e');
-      if (!completer.isCompleted) completer.complete();
-      return;
+  /// True when the playback position moves within a short time — the only
+  /// reliable sign that sound is really coming out.
+  Future<bool> _isAdvancing(AudioPlayer p) async {
+    for (var i = 0; i < 8; i++) {
+      await Future.delayed(const Duration(milliseconds: 60));
+      final pos = await p.getCurrentPosition();
+      if (pos != null && pos > const Duration(milliseconds: 20)) return true;
     }
-
-    // Timeout safety: if file doesn't fire onPlayerComplete, we fall through
-    // after stimulusDuration + a 500ms grace period.
-    await completer.future.timeout(
-      stimulusDuration + const Duration(milliseconds: 500),
-      onTimeout: () {
-        debugPrint('[BoaAudio] Stimulus duration timeout — stopping.');
-      },
-    );
-
-    // Always stop cleanly after the stimulus window
-    await _stop();
-    debugPrint('[BoaAudio] ■ Stimulus cycle complete for ${dbLevel.label}');
+    return false;
   }
 
-  /// Silent catch trial — same duration as real stimulus, but no sound.
-  Future<void> playSilentTrial() async {
-    if (_disposed) return;
-    await _stop();
-    debugPrint('[BoaAudio] Catch trial — silence for ${stimulusDuration.inSeconds}s');
-    await Future.delayed(stimulusDuration);
-  }
-
-  /// Immediately stop playback. Safe to call from dispose().
+  /// Immediately stops the sound. Safe to call from dispose().
   Future<void> stop() async {
-    await _stop();
-  }
-
-  Future<void> _stop() async {
+    final p = _current;
+    _current = null;
+    if (p == null) return;
     try {
-      await _completionSub?.cancel();
-      _completionSub = null;
-      await _player.stop();
+      await p.stop();
     } catch (e) {
-      debugPrint('[BoaAudio] Stop error (non-fatal): $e');
-    }
-  }
-
-  String _assetPath(BoaDbLevel level) {
-    switch (level) {
-      case BoaDbLevel.db45: return _file45db;
-      case BoaDbLevel.db70: return _file70db;
-      case BoaDbLevel.db90: return _file90db;
+      debugPrint('[BoaAudio] stop error (non-fatal): $e');
     }
   }
 
   /// Must be called when the BOA screen is disposed.
   Future<void> dispose() async {
     _disposed = true;
-    await _stop();
-    await _logSub?.cancel();
-    _logSub = null;
-    await _player.dispose();
+    await stop();
+    for (final p in _players.values) {
+      try {
+        await p.dispose();
+      } catch (_) {}
+    }
+    _players.clear();
   }
 }

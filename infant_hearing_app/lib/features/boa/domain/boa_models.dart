@@ -8,16 +8,36 @@ enum BoaFrequency {
   freq1kHz,
   freq3kHz,
   broadbandNoise,
-  warbleTone;
+  warbleTone,
+
+  /// Spoken "ba ba ba" (3 s) — the speech stimulus played at the same level
+  /// when the infant did not react to the tone.
+  voice;
 
   String get label {
     switch (this) {
-      case BoaFrequency.freq1kHz:       return '1 kHz';
+      case BoaFrequency.freq1kHz:       return '1 kHz warble';
       case BoaFrequency.freq3kHz:       return '3 kHz';
       case BoaFrequency.broadbandNoise: return 'Broadband Noise';
       case BoaFrequency.warbleTone:     return 'Warble Tone';
+      case BoaFrequency.voice:          return 'Voice "ba ba ba"';
     }
   }
+}
+
+// ── Who decided a trial's answer ──────────────────────────────────────────────
+enum BoaDecider {
+  /// The person watching tapped the answer (or changed the camera's).
+  observer,
+
+  /// Recorded automatically from the camera's motion analysis of the 3-second
+  /// sound, because nobody changed it.
+  app;
+
+  /// Compact code persisted in Firestore.
+  String get code => this == BoaDecider.app ? 'a' : 'o';
+
+  static BoaDecider fromCode(String? code) => code == 'a' ? BoaDecider.app : BoaDecider.observer;
 }
 
 // ── dB levels in the adaptive protocol ───────────────────────────────────────
@@ -83,6 +103,7 @@ enum BoaTestPhase {
   playing,       // Stimulus actively playing
   awaitingResponse, // Stimulus done, observing
   catchTrial,    // Silent trial
+  finalizing,    // Protocol done; finishing analysis + saving the video
   complete;
 }
 
@@ -222,7 +243,16 @@ class BoaTrial {
   final AiDetectionType aiDetection;
   final double noiseDb;        // Env noise during trial
   final double reliability;    // SNR of the response vs baseline
-  final String? cvExplanation; // NEW: Human-readable CV reasoning
+  final String? cvExplanation; // Human-readable AI reasoning
+
+  /// Objective motion analysis of this trial (null if AI was unavailable).
+  final BoaTrialAnalysis? analysis;
+
+  /// Stimulus onset position inside the session video (ms), for review.
+  final int? videoOffsetMs;
+
+  /// Whether the answer was recorded automatically or by the person watching.
+  final BoaDecider decidedBy;
 
   const BoaTrial({
     required this.dbLevel,
@@ -235,7 +265,174 @@ class BoaTrial {
     this.noiseDb = 0.0,
     this.reliability = 0.0,
     this.cvExplanation,
+    this.analysis,
+    this.videoOffsetMs,
+    this.decidedBy = BoaDecider.observer,
   });
+
+  /// Copy with a corrected answer (the person changed the camera's answer).
+  BoaTrial copyWith({BoaResponse? response, BoaDecider? decidedBy, double? reliability}) => BoaTrial(
+        dbLevel: dbLevel,
+        frequency: frequency,
+        response: response ?? this.response,
+        timestamp: timestamp,
+        isCatchTrial: isCatchTrial,
+        aiConfidence: aiConfidence,
+        aiDetection: aiDetection,
+        noiseDb: noiseDb,
+        reliability: reliability ?? this.reliability,
+        cvExplanation: cvExplanation,
+        analysis: analysis,
+        videoOffsetMs: videoOffsetMs,
+        decidedBy: decidedBy ?? this.decidedBy,
+      );
+
+  /// Copy with a (late-arriving) AI analysis attached.
+  BoaTrial copyWithAnalysis({
+    required BoaTrialAnalysis? analysis,
+    required AiDetectionType aiDetection,
+    required double reliability,
+  }) =>
+      BoaTrial(
+        dbLevel: dbLevel,
+        frequency: frequency,
+        response: response,
+        timestamp: timestamp,
+        isCatchTrial: isCatchTrial,
+        aiConfidence: analysis?.confidence ?? 0,
+        aiDetection: aiDetection,
+        noiseDb: noiseDb,
+        reliability: reliability,
+        cvExplanation: analysis?.reason,
+        analysis: analysis,
+        videoOffsetMs: videoOffsetMs,
+        decidedBy: decidedBy,
+      );
+
+  /// True when the observer's judgement and the AI verdict agree.
+  /// Null when the AI was inconclusive/unavailable, the observer was
+  /// uncertain, or the answer WAS the AI's (nothing independent to compare).
+  bool? get aiAgrees {
+    final a = analysis;
+    if (decidedBy == BoaDecider.app) return null;
+    if (a == null || a.verdict == BoaAiVerdict.inconclusive) return null;
+    if (response == BoaResponse.uncertain) return null;
+    return (a.verdict == BoaAiVerdict.response) ==
+        (response == BoaResponse.responseDetected);
+  }
+}
+
+// ── Objective (AI) motion analysis ────────────────────────────────────────────
+
+/// Verdict of the on-device motion analysis for one trial. ADVISORY ONLY —
+/// the trained observer's judgement is what drives the protocol.
+enum BoaAiVerdict {
+  response,
+  noResponse,
+  inconclusive;
+
+  String get label {
+    switch (this) {
+      case BoaAiVerdict.response:     return 'Response detected';
+      case BoaAiVerdict.noResponse:   return 'No response detected';
+      case BoaAiVerdict.inconclusive: return 'Inconclusive';
+    }
+  }
+
+  /// Compact code persisted in Firestore.
+  String get code {
+    switch (this) {
+      case BoaAiVerdict.response:     return 'y';
+      case BoaAiVerdict.noResponse:   return 'n';
+      case BoaAiVerdict.inconclusive: return 'u';
+    }
+  }
+
+  /// The observer button this verdict suggests.
+  BoaResponse get suggestedResponse {
+    switch (this) {
+      case BoaAiVerdict.response:     return BoaResponse.responseDetected;
+      case BoaAiVerdict.noResponse:   return BoaResponse.noResponse;
+      case BoaAiVerdict.inconclusive: return BoaResponse.uncertain;
+    }
+  }
+}
+
+/// Behavioural response categories recognised by the motion engine.
+enum BoaResponseType {
+  none,
+  startle,       // Whole-body startle / Moro-like burst
+  bodyMovement,  // Localised limb / head / trunk movement
+  stilling,      // Cessation of ongoing activity (quieting response)
+  eyeOpening;    // Arousal: eyes open / widen (face visible only)
+
+  String get label {
+    switch (this) {
+      case BoaResponseType.none:         return 'None';
+      case BoaResponseType.startle:      return 'Startle (whole-body)';
+      case BoaResponseType.bodyMovement: return 'Body / limb movement';
+      case BoaResponseType.stilling:     return 'Stilling (activity stopped)';
+      case BoaResponseType.eyeOpening:   return 'Eye opening (arousal)';
+    }
+  }
+}
+
+class BoaTrialAnalysis {
+  final BoaAiVerdict verdict;
+  final BoaResponseType responseType;
+
+  /// Confidence in [verdict], 0–1.
+  final double confidence;
+
+  /// Time from stimulus onset to the first sustained movement (ms).
+  final int? latencyMs;
+
+  /// Peak motion, in robust standard deviations above the pre-stimulus baseline.
+  final double peakZ;
+
+  /// Fraction of the framed region that moved at the peak (0–1).
+  final double peakActiveFraction;
+
+  /// Fraction of response-window frames rejected (camera shake, lighting jump).
+  final double artifactFraction;
+
+  /// How active the infant was before the stimulus (0 = still, 1 = very active).
+  final double baselineActivity;
+
+  /// Plain-language explanation for the observer and the report.
+  final String reason;
+
+  /// Motion z-scores in [traceBinMs] bins from [traceStartMs] (before onset)
+  /// to the end of the detection window.
+  final List<double> trace;
+
+  static const int traceStartMs = -3000;
+  static const int traceBinMs = 200;
+
+  const BoaTrialAnalysis({
+    required this.verdict,
+    required this.responseType,
+    required this.confidence,
+    required this.peakZ,
+    required this.peakActiveFraction,
+    required this.artifactFraction,
+    required this.baselineActivity,
+    required this.reason,
+    this.latencyMs,
+    this.trace = const [],
+  });
+
+  String get summary {
+    switch (verdict) {
+      case BoaAiVerdict.response:
+        final lat = latencyMs != null ? ' at $latencyMs ms' : '';
+        return '${responseType.label}$lat · ${(confidence * 100).round()}% confidence';
+      case BoaAiVerdict.noResponse:
+        return 'No movement above baseline · ${(confidence * 100).round()}% confidence';
+      case BoaAiVerdict.inconclusive:
+        return 'Inconclusive — $reason';
+    }
+  }
 }
 
 // ── Pre-test checklist item ───────────────────────────────────────────────────
@@ -255,7 +452,7 @@ class BoaChecklistItem {
   });
 }
 
-// ── CV Signal Scores (per-signal breakdown) ───────────────────────────────────
+// ── CV Signal Scores (per-signal breakdown) ─────────────────────────────────────
 class CvSignalScores {
   final double headTurn;
   final double eyeChange;
@@ -263,6 +460,7 @@ class CvSignalScores {
   final double moroReflex;
   final double freezing;
   final double timing;
+  final double pixelDiff;
 
   const CvSignalScores({
     this.headTurn = 0.0,
@@ -271,6 +469,7 @@ class CvSignalScores {
     this.moroReflex = 0.0,
     this.freezing = 0.0,
     this.timing = 0.0,
+    this.pixelDiff = 0.0,
   });
 
   Map<String, double> toMap() => {
@@ -280,6 +479,7 @@ class CvSignalScores {
     'moroReflex': moroReflex,
     'freezing': freezing,
     'timing': timing,
+    'pixelDiff': pixelDiff,
   };
 }
 

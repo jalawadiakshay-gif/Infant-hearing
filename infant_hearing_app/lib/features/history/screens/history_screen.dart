@@ -1,165 +1,188 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
-import 'package:infant_hearing_app/core/theme/app_text_styles.dart';
-import 'package:infant_hearing_app/core/theme/app_colors.dart';
-import 'package:infant_hearing_app/core/theme/app_spacing.dart';
-import '../../asha/providers/asha_provider.dart';
-import '../../../core/constants/route_constants.dart';
+import 'package:provider/provider.dart';
+
+import 'package:infant_hearing_app/core/clinical/result_level.dart';
+import 'package:infant_hearing_app/core/constants/route_constants.dart';
 import 'package:infant_hearing_app/core/localization/app_localizations.dart';
-
+import 'package:infant_hearing_app/core/theme/app_spacing.dart';
 import 'package:infant_hearing_app/data/models/v2/child.dart';
+import 'package:infant_hearing_app/data/models/v2/followup.dart';
+import 'package:infant_hearing_app/features/asha/providers/asha_provider.dart';
+import 'package:infant_hearing_app/features/baby/providers/baby_provider.dart';
+import 'package:infant_hearing_app/features/care/providers/care_provider.dart';
+import 'package:infant_hearing_app/features/records/screening_launcher.dart';
+import 'package:infant_hearing_app/features/records/widgets/child_card.dart';
+import 'package:infant_hearing_app/shared/widgets/clinical_widgets.dart';
 
-class HistoryScreen extends StatelessWidget {
-  const HistoryScreen({super.key});
+/// Records list: every child the user registered with their real current
+/// status (the old screen showed "PASS" for every child regardless of the
+/// result). Used as "Records" for parents and "Children" for ASHA workers.
+class HistoryScreen extends StatefulWidget {
+  final bool standalone;
+  const HistoryScreen({super.key, this.standalone = false});
 
   @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: Text(l10n.clinicalHistory, style: AppTextStyles.h3),
-      ),
-      body: Consumer<AshaProvider>(
-        builder: (context, provider, _) {
-          final infants = provider.children;
-
-          if (infants.isEmpty) {
-            return _buildEmptyState(context, l10n);
-          }
-
-          return ListView.builder(
-            padding: const EdgeInsets.all(AppSpacing.l),
-            itemCount: infants.length,
-            itemBuilder: (context, index) {
-              final infant = infants[index];
-              return _HistoryCard(infant: infant, l10n: l10n);
-            },
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildEmptyState(BuildContext context, AppLocalizations l10n) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.xxxl),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(AppSpacing.xxl),
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.05),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(Icons.history_rounded, size: 64, color: AppColors.primary),
-            ),
-            const SizedBox(height: AppSpacing.xl),
-            Text(l10n.noRecordsFound, style: AppTextStyles.h3),
-            const SizedBox(height: AppSpacing.s),
-            Text(
-              l10n.completedRecordsAppear,
-              style: AppTextStyles.bodyMedium,
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  State<HistoryScreen> createState() => _HistoryScreenState();
 }
 
-class _HistoryCard extends StatelessWidget {
-  final Child infant;
-  final AppLocalizations l10n;
-  const _HistoryCard({required this.infant, required this.l10n});
+class _HistoryScreenState extends State<HistoryScreen> {
+  final _search = TextEditingController();
+  ResultLevel? _filter;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final name = infant.name.isNotEmpty ? infant.name : l10n.unknownLabel;
-    final initial = name.isNotEmpty ? name[0] : '?';
-    final screenedDate = infant.createdAt != null
-        ? DateFormat('dd MMM yyyy').format(infant.createdAt!)
-        : l10n.dateUnknown;
+    final l = AppLocalizations.of(context);
+    final isAsha = context.select<AshaProvider, bool>((a) => a.isLoggedIn);
+    final babies = context.watch<BabyProvider>();
+    final care = context.watch<CareProvider>();
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: AppSpacing.m),
-      padding: const EdgeInsets.all(AppSpacing.l),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusXL),
-        border: Border.all(color: AppColors.border.withValues(alpha: 0.5)),
-        boxShadow: AppColors.softShadow,
+    final nextVisit = <String, Followup>{};
+    for (final f in care.openFollowups) {
+      nextVisit.putIfAbsent(f.childId, () => f);
+    }
+
+    final all = babies.babies;
+    final counts = <ResultLevel, int>{};
+    for (final c in all) {
+      final lv = ResultLevel.of(c.lastScreeningResult ?? c.status);
+      counts[lv] = (counts[lv] ?? 0) + 1;
+    }
+
+    final q = _search.text.trim().toLowerCase();
+    final visible = all.where((c) {
+      if (_filter != null && ResultLevel.of(c.lastScreeningResult ?? c.status) != _filter) return false;
+      if (q.isEmpty) return true;
+      return c.name.toLowerCase().contains(q) ||
+          c.parentName.toLowerCase().contains(q) ||
+          (c.village ?? '').toLowerCase().contains(q) ||
+          (c.childCode ?? '').toLowerCase().contains(q) ||
+          (c.rchId ?? '').toLowerCase().contains(q) ||
+          c.parentPhone.contains(q);
+    }).toList()
+      ..sort((a, b) {
+        final pa = ResultLevel.of(a.lastScreeningResult ?? a.status).priority;
+        final pb = ResultLevel.of(b.lastScreeningResult ?? b.status).priority;
+        if (pa != pb) return pa.compareTo(pb);
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+
+    return Scaffold(
+      appBar: AppBar(
+        automaticallyImplyLeading: widget.standalone,
+        title: Text(isAsha ? l.tr('childrenTitle') : l.tr('recordsTitle')),
       ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              CircleAvatar(
-                backgroundColor: AppColors.primary.withValues(alpha: 0.1),
-                child: Text(initial, style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold)),
-              ),
-              const SizedBox(width: AppSpacing.m),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => context.push(RouteConstants.babyProfile),
+        icon: const Icon(Icons.person_add_alt_1_rounded),
+        label: Text(l.tr('registerBaby')),
+      ),
+      body: !babies.isLoaded && !babies.loadTimedOut && all.isEmpty
+          ? const Center(child: CircularProgressIndicator())
+          : all.isEmpty
+              ? Center(
+                  child: SingleChildScrollView(
+                    child: EmptyState(
+                      icon: Icons.child_care_rounded,
+                      title: l.tr('noChildrenTitle'),
+                      message: l.tr('noChildrenBody'),
+                      actionLabel: l.tr('registerBaby'),
+                      onAction: () => context.push(RouteConstants.babyProfile),
+                    ),
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(AppSpacing.l, AppSpacing.m, AppSpacing.l, 96),
                   children: [
-                    Text(name, style: AppTextStyles.subheading1),
-                    Text(l10n.screenedOn(screenedDate),
-                        style: AppTextStyles.caption),
+                    if (all.length > 3) ...[
+                      TextField(
+                        controller: _search,
+                        onChanged: (_) => setState(() {}),
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: l.tr('searchChildrenHint'),
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          suffixIcon: _search.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: l.tr('clear'),
+                                  icon: const Icon(Icons.close_rounded),
+                                  onPressed: () => setState(_search.clear),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.m),
+                    ],
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _FilterChip(
+                            label: '${l.tr('filterAll')} (${all.length})',
+                            selected: _filter == null,
+                            onTap: () => setState(() => _filter = null),
+                          ),
+                          for (final lv in [ResultLevel.refer, ResultLevel.monitor, ResultLevel.pending, ResultLevel.pass])
+                            _FilterChip(
+                              label: '${lv.label(l)} (${counts[lv] ?? 0})',
+                              selected: _filter == lv,
+                              color: lv.color,
+                              onTap: () => setState(() => _filter = _filter == lv ? null : lv),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.m),
+                    if (visible.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.xxl),
+                        child: EmptyState(
+                          icon: Icons.search_off_rounded,
+                          title: l.tr('noMatchesTitle'),
+                          message: l.tr('noMatchesBody'),
+                        ),
+                      )
+                    else
+                      for (final Child c in visible) ...[
+                        ChildCard(
+                          child: c,
+                          nextVisit: nextVisit[c.childId],
+                          showParent: isAsha,
+                          onTap: () => ScreeningLauncher.detail(context, c),
+                        ),
+                        const SizedBox(height: AppSpacing.s),
+                      ],
                   ],
                 ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: AppColors.success.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(l10n.passLabel, style: const TextStyle(color: AppColors.success, fontSize: 10, fontWeight: FontWeight.bold)),
-              ),
-            ],
-          ),
-          const Divider(height: AppSpacing.xl),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _ResultIcon(label: l10n.questionnaire, icon: Icons.assignment_turned_in_rounded, color: Colors.blue),
-              _ResultIcon(label: l10n.boaTest, icon: Icons.hearing_rounded, color: Colors.purple),
-              TextButton(
-                onPressed: () => context.push(
-                  RouteConstants.ashaInfantDetail,
-                  extra: {'infant': infant},
-                ),
-                child: Text(l10n.viewReport),
-              ),
-            ],
-          ),
-        ],
-      ),
     );
   }
 }
 
-class _ResultIcon extends StatelessWidget {
+class _FilterChip extends StatelessWidget {
   final String label;
-  final IconData icon;
-  final Color color;
+  final bool selected;
+  final Color? color;
+  final VoidCallback onTap;
 
-  const _ResultIcon({required this.label, required this.icon, required this.color});
+  const _FilterChip({required this.label, required this.selected, required this.onTap, this.color});
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, size: 16, color: color),
-        const SizedBox(width: 4),
-        Text(label, style: AppTextStyles.caption.copyWith(color: AppColors.textSecondary, fontSize: 10)),
-      ],
+    return Padding(
+      padding: const EdgeInsets.only(right: AppSpacing.s),
+      child: FilterChip(
+        label: Text(label),
+        selected: selected,
+        showCheckmark: false,
+        avatar: color == null ? null : Icon(Icons.circle, size: 10, color: color),
+        onSelected: (_) => onTap(),
+      ),
     );
   }
 }

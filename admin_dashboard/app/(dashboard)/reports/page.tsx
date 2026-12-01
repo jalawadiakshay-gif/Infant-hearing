@@ -1,330 +1,438 @@
 "use client";
-import { useState } from "react";
-import { FileBarChart, Download, RefreshCw, FileText, Database } from "lucide-react";
-import { cn, formatDate } from "@/lib/utils";
 
-interface ReportRow {
-  district: string;
-  children: number;
-  screenings: number;
-  passRate: number;
-  referRate: number;
-  boaCount: number;
-  qCount: number;
-  activeAshas: number;
-  pendingReferrals: number;
-  overdueFollowups: number;
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { ChevronDown, Download, FileText } from "lucide-react";
+import {
+  Button,
+  Card,
+  ErrorNotice,
+  inputClass,
+  OutcomeBadge,
+  PageHeader,
+  ReferralStatusBadge,
+  Select,
+  Table,
+} from "@/components/ui";
+import { REFERRAL_OUTCOME_LABELS, REFERRAL_STATUS_LABELS } from "@/lib/analytics";
+import { ymd } from "@/lib/report";
+import { useApi } from "@/lib/use-api";
+import { cn, downloadCsv, formatDate, pct } from "@/lib/utils";
+import type { ProgrammeIndicators, ReportData } from "@/lib/types";
+
+type RowKey = keyof ProgrammeIndicators | "by1";
+interface Row {
+  key: RowKey;
+  label: string;
+  sub?: boolean;
+  help?: string;
 }
 
-export default function ReportsPage() {
-  const [loading, setLoading] = useState(false);
-  const [reportData, setReportData] = useState<ReportRow[] | null>(null);
-  const [generatedAt, setGeneratedAt] = useState<string | null>(null);
-  const [totalStats, setTotalStats] = useState<Record<string, number> | null>(null);
+/** The figures, grouped the way they are read in a review meeting. */
+const GROUPS: { title: string; rows: Row[] }[] = [
+  {
+    title: "Registration and screening",
+    rows: [
+      { key: "registered", label: "Babies registered" },
+      { key: "screenedChildren", label: "Babies screened" },
+      { key: "screenings", label: "Screenings done" },
+      { key: "questionnaires", label: "Questionnaires", sub: true },
+      { key: "boaTests", label: "BOA hearing tests", sub: true },
+    ],
+  },
+  {
+    title: "Results of the screenings done",
+    rows: [
+      { key: "pass", label: "Pass" },
+      { key: "monitor", label: "Monitor (re-check)" },
+      { key: "refer", label: "Refer (hospital test)" },
+    ],
+  },
+  {
+    title: "Screened on time",
+    rows: [
+      { key: "firstScreenings", label: "Babies screened for the first time" },
+      {
+        key: "by1",
+        label: "Of them, screened by 1 month of age",
+        sub: true,
+        help: "National 1-3-6 goal: every baby is screened by 1 month of age.",
+      },
+    ],
+  },
+  {
+    title: "Hospital referrals",
+    rows: [
+      { key: "referralsMade", label: "Referrals made" },
+      { key: "diagnosesRecorded", label: "Hospital test results recorded" },
+      { key: "hearingLossConfirmed", label: "Hearing loss confirmed" },
+    ],
+  },
+  {
+    title: "Home visits",
+    rows: [
+      { key: "visitsCompleted", label: "Visits done" },
+      { key: "visitsNotPossible", label: "Visits not possible (declined or moved)" },
+    ],
+  },
+];
+const ROWS = GROUPS.flatMap((g) => g.rows);
 
-  const generateReport = async () => {
-    setLoading(true);
+function value(ind: ProgrammeIndicators, key: RowKey): string {
+  if (key === "by1") return `${ind.firstScreenedBy1Month} (${pct(ind.firstScreenedBy1Month, ind.firstScreenings)})`;
+  return ind[key].toLocaleString("en-IN");
+}
+
+/** The last 12 months, newest first, plus "choose dates". */
+function monthOptions(now = new Date()) {
+  return Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const label = d.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+    return { value: `m:${d.getFullYear()}-${d.getMonth()}`, label: i === 0 ? `${label} (this month)` : label };
+  });
+}
+
+function rangeFor(choice: string, custom: { from: string; to: string }) {
+  if (choice === "custom") return custom;
+  const [y, m] = choice.slice(2).split("-").map(Number);
+  return { from: ymd(new Date(y, m, 1)), to: ymd(new Date(y, m + 1, 0)) };
+}
+
+async function logoDataUrl(): Promise<string | null> {
+  try {
+    const res = await fetch("/logo-mark-128.png");
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export default function MonthlyReportPage() {
+  const months = useMemo(() => monthOptions(), []);
+  const [choice, setChoice] = useState(months[0].value);
+  const [custom, setCustom] = useState(() => rangeFor(months[0].value, { from: "", to: "" }));
+  const range = rangeFor(choice, custom);
+  const validRange = Boolean(range.from && range.to && range.from <= range.to);
+  const { data, error, loading, reload } = useApi<ReportData>(validRange ? `/api/reports?from=${range.from}&to=${range.to}` : null);
+  const [exporting, setExporting] = useState(false);
+
+  const activeAshas = useMemo(() => (data?.byAsha ?? []).filter((a) => a.screenings + a.registered + a.visitsCompleted > 0), [data]);
+  const fileBase = `Baalshravya_monthly_report_${range.from}_to_${range.to}`;
+
+  const exportCsv = () => {
+    if (!data) return;
+    const header = ["Figure", "Whole programme", ...data.byDistrict.map((d) => d.district)];
+    const rows = ROWS.map((r) => [r.label, value(data.indicators, r.key), ...data.byDistrict.map((d) => value(d, r.key))]);
+    downloadCsv(`${fileBase}.csv`, header, rows);
+  };
+
+  const exportPdf = async () => {
+    if (!data) return;
+    setExporting(true);
     try {
-      const [statsRes, childrenRes] = await Promise.all([
-        fetch("/api/stats"),
-        fetch("/api/children?limit=500"),
+      const [{ default: jsPDF }, { default: autoTable }, logo] = await Promise.all([
+        import("jspdf"),
+        import("jspdf-autotable"),
+        logoDataUrl(),
       ]);
-      const stats = await statsRes.json();
-      const s = stats.stats;
+      const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+      const w = doc.internal.pageSize.getWidth();
+      const blue: [number, number, number] = [11, 99, 182];
+      const lastY = () => (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
 
-      setTotalStats({
-        totalChildren: s.totalChildren,
-        screeningsThisMonth: s.screeningsThisMonth,
-        passCount: s.passCount,
-        referCount: s.referCount,
-        monitorCount: s.monitorCount,
-        activeAshas: s.activeAshas,
-        pendingReferrals: s.pendingReferrals,
-        overdueFollowups: s.overdueFollowups,
-        boaScreenings: s.boaScreenings,
-        qScreenings: s.qScreenings,
+      doc.setFillColor(...blue);
+      doc.rect(0, 0, w, 26, "F");
+      const textX = logo ? 32 : 14;
+      if (logo) doc.addImage(logo, "PNG", 12, 5, 16, 16);
+      doc.setTextColor(255, 255, 255);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(15);
+      doc.text("Baalshravya - Monthly report", textX, 12);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.text(`Infant hearing screening programme   |   Period: ${data.period.label}`, textX, 18);
+      doc.text(`Generated: ${new Date(data.generatedAt).toLocaleString("en-IN")}`, textX, 22.5);
+
+      doc.setTextColor(15, 30, 46);
+      autoTable(doc, {
+        startY: 32,
+        head: [["Figure", "Value"]],
+        body: GROUPS.flatMap((g) => [
+          [
+            {
+              content: g.title,
+              colSpan: 2,
+              styles: { fontStyle: "bold" as const, fillColor: [238, 245, 252] as [number, number, number] },
+            },
+          ],
+          ...g.rows.map((r) => [`${r.sub ? "    " : ""}${r.label}`, value(data.indicators, r.key)]),
+        ]),
+        theme: "grid",
+        headStyles: { fillColor: blue, fontSize: 9 },
+        bodyStyles: { fontSize: 9 },
+        columnStyles: { 1: { halign: "right", cellWidth: 40 } },
+        margin: { left: 14, right: 14 },
       });
 
-      setReportData(stats.districts ?? []);
-      setGeneratedAt(new Date().toLocaleString("en-IN"));
-    } catch (err) {
-      console.error(err);
+      const section = (title: string, head: string[], body: (string | number)[][]) => {
+        const y = lastY() + 8;
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(11);
+        doc.text(title, 14, y);
+        autoTable(doc, {
+          startY: y + 3,
+          head: [head],
+          body,
+          theme: "striped",
+          headStyles: { fillColor: blue, fontSize: 8 },
+          bodyStyles: { fontSize: 8 },
+          margin: { left: 14, right: 14 },
+        });
+      };
+
+      if (data.byDistrict.length > 0) {
+        section(
+          "By district",
+          ["District", "Registered", "Screened", "Screenings", "Refer", "Screened by 1 month", "Referrals", "Hospital results"],
+          data.byDistrict.map((d) => [
+            d.district,
+            d.registered,
+            d.screenedChildren,
+            d.screenings,
+            d.refer,
+            pct(d.firstScreenedBy1Month, d.firstScreenings),
+            d.referralsMade,
+            d.diagnosesRecorded,
+          ]),
+        );
+      }
+      if (activeAshas.length > 0) {
+        section(
+          "By ASHA worker",
+          ["ASHA worker", "ASHA ID", "Registered", "Screenings", "Refer", "Referrals", "Visits done"],
+          activeAshas.map((a) => [a.name, a.ashaId ?? "-", a.registered, a.screenings, a.refer, a.referralsMade, a.visitsCompleted]),
+        );
+      }
+      if (data.referrals.length > 0) {
+        section(
+          "Hospital referrals made in this period",
+          ["Date", "Baby", "Child ID", "Hospital", "Step", "Hospital result", "ASHA worker"],
+          data.referrals.map((r) => [
+            formatDate(r.date),
+            r.childName ?? "-",
+            r.childCode ?? "-",
+            r.hospital || "Not chosen",
+            REFERRAL_STATUS_LABELS[r.status],
+            r.outcome ? REFERRAL_OUTCOME_LABELS[r.outcome] : "-",
+            r.ashaName ?? "-",
+          ]),
+        );
+      }
+
+      const pages = doc.getNumberOfPages();
+      for (let i = 1; i <= pages; i++) {
+        doc.setPage(i);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7);
+        doc.setTextColor(100, 116, 139);
+        doc.text(
+          `Confidential: contains child health information. Screening results are not a diagnosis.   Page ${i} of ${pages}`,
+          14,
+          doc.internal.pageSize.getHeight() - 8,
+        );
+      }
+      doc.save(`${fileBase}.pdf`);
+    } finally {
+      setExporting(false);
     }
-    setLoading(false);
-  };
-
-  const exportPDF = async () => {
-    if (!reportData || !totalStats) return;
-    const { default: jsPDF } = await import("jspdf");
-    const { default: autoTable } = await import("jspdf-autotable");
-
-    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
-    const pageW = doc.internal.pageSize.getWidth();
-
-    // ── Header ──
-    doc.setFillColor(14, 165, 233); // sky-500
-    doc.rect(0, 0, pageW, 22, "F");
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(16);
-    doc.setFont("helvetica", "bold");
-    doc.text("Baalshravya — District Performance Report", 14, 10);
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "normal");
-    doc.text(`Generated: ${generatedAt ?? new Date().toLocaleString("en-IN")}   |   Early Infant Hearing Detection System`, 14, 17);
-
-    // ── KPI Summary ──
-    doc.setTextColor(30, 41, 59);
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "bold");
-    doc.text("Overall Summary", 14, 30);
-
-    const kpis = [
-      ["Total Children", totalStats.totalChildren],
-      ["Screenings (Month)", totalStats.screeningsThisMonth],
-      ["Pass", totalStats.passCount],
-      ["Refer", totalStats.referCount],
-      ["Monitor", totalStats.monitorCount],
-      ["Active ASHAs", totalStats.activeAshas],
-      ["Pending Referrals", totalStats.pendingReferrals],
-      ["BOA Screenings", totalStats.boaScreenings],
-    ];
-
-    autoTable(doc, {
-      startY: 33,
-      head: [kpis.map((k) => k[0] as string)],
-      body: [kpis.map((k) => String(k[1]))],
-      theme: "grid",
-      headStyles: { fillColor: [226, 232, 240], textColor: [71, 85, 105], fontStyle: "bold", fontSize: 8 },
-      bodyStyles: { fontStyle: "bold", fontSize: 10, textColor: [15, 23, 42] },
-      margin: { left: 14, right: 14 },
-    });
-
-    // ── District Breakdown ──
-    const afterKpi = (doc as any).lastAutoTable.finalY + 8;
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10);
-    doc.text("District Breakdown", 14, afterKpi);
-
-    autoTable(doc, {
-      startY: afterKpi + 3,
-      head: [["District", "Children", "Screenings", "Pass Rate %", "Refer Rate %", "ASHA Workers", "Pending Refs", "Coverage %"]],
-      body: reportData.map((r) => [
-        r.district || "Unknown",
-        r.children,
-        r.screenings,
-        `${r.passRate}%`,
-        `${r.referRate}%`,
-        r.activeAshas,
-        r.pendingReferrals ?? 0,
-        r.children > 0 ? `${Math.round((r.screenings / r.children) * 100)}%` : "0%",
-      ]),
-      theme: "striped",
-      headStyles: { fillColor: [14, 165, 233], textColor: 255, fontStyle: "bold", fontSize: 9 },
-      bodyStyles: { fontSize: 9, textColor: [15, 23, 42] },
-      alternateRowStyles: { fillColor: [240, 249, 255] },
-      margin: { left: 14, right: 14 },
-      didDrawCell: (data: any) => {
-        // Color-code refer rate column
-        if (data.column.index === 4 && data.section === "body") {
-          const val = parseInt(String(reportData[data.row.index]?.referRate ?? 0));
-          if (val > 30) {
-            doc.setTextColor(220, 38, 38); // red
-          } else {
-            doc.setTextColor(180, 83, 9); // amber
-          }
-          doc.text(data.cell.text[0], data.cell.x + 2, data.cell.y + 5);
-          doc.setTextColor(15, 23, 42);
-        }
-      },
-    });
-
-    // ── Footer ──
-    const finalY = (doc as any).lastAutoTable.finalY + 8;
-    doc.setFontSize(7);
-    doc.setFont("helvetica", "italic");
-    doc.setTextColor(100, 116, 139);
-    doc.text(
-      "This report is confidential. Generated by Baalshravya Admin Portal. Data sourced from Firebase Firestore.",
-      14, finalY
-    );
-
-    doc.save(`Baalshravya_District_Report_${new Date().toISOString().slice(0,10)}.pdf`);
-  };
-
-  const exportCSV = () => {
-    if (!reportData) return;
-    const rows = [
-      ["Baalshravya District Report", `Generated: ${generatedAt}`],
-      [],
-      ["District", "Children", "Screenings", "Pass Rate %", "Refer Rate %", "BOA Count", "Q Count", "Active ASHAs", "Pending Referrals", "Overdue Follow-ups"],
-      ...reportData.map((r) => [r.district, r.children, r.screenings, r.passRate, r.referRate, r.boaCount ?? 0, r.qCount ?? 0, r.activeAshas, r.pendingReferrals ?? 0, r.overdueFollowups ?? 0]),
-    ];
-    const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
-    const dataUri = "data:text/csv;charset=utf-8," + encodeURIComponent(csv);
-    const a = document.createElement("a");
-    a.setAttribute("href", dataUri);
-    a.setAttribute("download", "Baalshravya_District_Report.csv");
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
   };
 
   return (
-    <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Reports & Export</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">Government-ready district performance reports</p>
+    <>
+      <PageHeader
+        title="Monthly report"
+        subtitle="Programme figures for a month. Download them as PDF or CSV for review meetings."
+        actions={
+          <>
+            <Button icon={Download} onClick={exportCsv} disabled={!data || loading}>
+              Download CSV
+            </Button>
+            <Button variant="primary" icon={FileText} onClick={exportPdf} loading={exporting} disabled={!data || loading}>
+              Download PDF
+            </Button>
+          </>
+        }
+      />
+
+      <Card className="mb-6">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="text-sm">
+            <span className="mb-1 block font-medium text-slate-700">Month</span>
+            <Select
+              label="Month"
+              value={choice}
+              onChange={setChoice}
+              className="min-w-56"
+              options={[...months, { value: "custom", label: "Choose dates…" }]}
+            />
+          </label>
+          {choice === "custom" && (
+            <>
+              <label className="text-sm">
+                <span className="mb-1 block font-medium text-slate-700">From</span>
+                <input
+                  type="date"
+                  value={custom.from}
+                  onChange={(e) => setCustom({ ...custom, from: e.target.value })}
+                  className={cn(inputClass, "w-44")}
+                />
+              </label>
+              <label className="text-sm">
+                <span className="mb-1 block font-medium text-slate-700">To</span>
+                <input
+                  type="date"
+                  value={custom.to}
+                  onChange={(e) => setCustom({ ...custom, to: e.target.value })}
+                  className={cn(inputClass, "w-44")}
+                />
+              </label>
+            </>
+          )}
         </div>
-      </div>
+        {!validRange && <p className="mt-2 text-sm text-rose-700">Choose a start date and an end date on or after it.</p>}
+        {data && <p className="mt-3 text-sm text-slate-600">Showing: {data.period.label}</p>}
+      </Card>
 
-      {/* Report Generator Card */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-200 dark:border-slate-800">
-        <div className="flex items-start gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-sky-50 dark:bg-sky-500/10 flex items-center justify-center flex-shrink-0">
-            <FileBarChart className="w-6 h-6 text-sky-600" />
-          </div>
-          <div className="flex-1">
-            <h2 className="font-bold text-slate-900 dark:text-slate-100 text-base">District Performance Report</h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 font-medium max-w-3xl">
-              Aggregates data from Firestore across all districts. Includes screening coverage, referral rates, ASHA performance, and follow-up compliance. Suitable for submission to district health officials.
-            </p>
-            <div className="flex items-center gap-3 mt-4 flex-wrap">
-              <button
-                onClick={generateReport}
-                disabled={loading}
-                className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white transition-all shadow-sm"
-                style={{ background: "linear-gradient(135deg, #0ea5e9, #3b82f6)" }}
-              >
-                {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Database className="w-4 h-4" />}
-                {loading ? "Generating…" : "Generate Report"}
-              </button>
-              {reportData && (
-                <>
-                  <button
-                    onClick={exportCSV}
-                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition-all shadow-sm"
-                  >
-                    <Download className="w-4 h-4" /> Export CSV
-                  </button>
-                  <button
-                    onClick={exportPDF}
-                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 transition-all shadow-sm"
-                  >
-                    <FileText className="w-4 h-4" /> Export PDF
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
+      {error && (
+        <div className="mb-4">
+          <ErrorNotice message={error} onRetry={reload} />
         </div>
-      </div>
+      )}
 
-      {/* Generated Report */}
-      {reportData && totalStats && (
-        <>
-          {/* Header */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-sky-200 dark:border-sky-500/30">
-            <div className="flex items-center justify-between mb-5">
-              <div>
-                <h3 className="font-bold text-slate-900 dark:text-slate-100 text-base">
-                  <span className="text-sky-600">Baalshravya</span> — District Report
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 font-medium">Generated: {generatedAt} · Synced to Neon</p>
-              </div>
-              <div className="flex items-center gap-1.5 text-xs text-emerald-600 font-bold">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 pulse-dot" />
-                Live data
-              </div>
-            </div>
-
-            {/* Overall KPIs */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {[
-                { label: "Total Children", value: totalStats.totalChildren, color: "text-sky-600" },
-                { label: "Screenings (Month)", value: totalStats.screeningsThisMonth, color: "text-violet-600" },
-                { label: "Pass", value: totalStats.passCount, color: "text-emerald-600" },
-                { label: "Refer", value: totalStats.referCount, color: "text-rose-600" },
-                { label: "Active ASHAs", value: totalStats.activeAshas, color: "text-indigo-600" },
-              ].map(({ label, value, color }) => (
-                <div key={label} className="bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-800 rounded-xl p-3 text-center">
-                  <p className={cn("text-xl font-bold", color)}>{value}</p>
-                  <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 uppercase tracking-wider font-bold">{label}</p>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {GROUPS.map((g) => (
+          <Card key={g.title} title={g.title}>
+            <dl className="space-y-2.5">
+              {g.rows.map((r) => (
+                <div key={r.key} className="flex items-baseline justify-between gap-4">
+                  <dt className={cn("text-sm", r.sub ? "pl-4 text-slate-600" : "text-slate-800")} title={r.help}>
+                    {r.label}
+                  </dt>
+                  <dd className="whitespace-nowrap text-lg font-bold tabular-nums text-ink">
+                    {loading && !data ? (
+                      <span className="inline-block h-5 w-10 animate-pulse rounded bg-slate-100" />
+                    ) : data ? (
+                      value(data.indicators, r.key)
+                    ) : (
+                      "—"
+                    )}
+                  </dd>
                 </div>
               ))}
-            </div>
-          </div>
+            </dl>
+            {g.rows.some((r) => r.help) && (
+              <p className="mt-3 text-xs text-slate-500">{g.rows.find((r) => r.help)?.help}</p>
+            )}
+          </Card>
+        ))}
+      </div>
 
-          {/* District Breakdown */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-slate-800">
-            <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800">
-              <h3 className="font-bold text-slate-900 dark:text-slate-100 text-sm">District Breakdown</h3>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800">
-                    {["District", "Children", "Screenings", "Pass Rate", "Refer Rate", "ASHA Workers", "Pending Refs", "Coverage"].map((h) => (
-                      <th key={h} className="px-5 py-3 text-left text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {reportData.length === 0 ? (
-                    <tr><td colSpan={8} className="px-5 py-8 text-center text-slate-500 dark:text-slate-400 font-medium">No data available</td></tr>
-                  ) : reportData.map((row, i) => {
-                    const coverage = row.children > 0 ? Math.round((row.screenings / row.children) * 100) : 0;
-                    return (
-                      <tr key={row.district} className={cn("border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 dark:bg-slate-800 transition-colors", i === 0 && "bg-amber-50/50")}>
-                        <td className="px-5 py-3">
-                          <div className="flex items-center gap-2">
-                            {i === 0 && <span className="text-amber-500">🏆</span>}
-                            <span className="font-bold text-slate-700 dark:text-slate-200">{row.district || "Unknown"}</span>
-                          </div>
-                        </td>
-                        <td className="px-5 py-3 text-slate-600 dark:text-slate-300 font-medium">{row.children}</td>
-                        <td className="px-5 py-3 text-slate-600 dark:text-slate-300 font-medium">{row.screenings}</td>
-                        <td className="px-5 py-3">
-                          <span className="text-emerald-600 font-bold">{row.passRate}%</span>
-                        </td>
-                        <td className="px-5 py-3">
-                          <span className={cn("font-bold", row.referRate > 30 ? "text-rose-600" : "text-amber-600")}>
-                            {row.referRate}%
-                          </span>
-                        </td>
-                        <td className="px-5 py-3 text-slate-600 dark:text-slate-300 font-medium">{row.activeAshas}</td>
-                        <td className="px-5 py-3">
-                          <span className={cn("badge text-[10px]", row.pendingReferrals > 0 ? "bg-rose-50 text-rose-700 border-rose-200" : "bg-emerald-50 text-emerald-700 border-emerald-200")}>
-                            {row.pendingReferrals ?? 0}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3">
-                          <div className="flex items-center gap-2">
-                            <div className="flex-1 h-2 rounded-full bg-slate-100 max-w-[60px] border border-slate-200 dark:border-slate-800 overflow-hidden">
-                              <div className="h-full rounded-full" style={{ width: `${Math.min(coverage, 100)}%`, background: coverage >= 70 ? "#10b981" : coverage >= 40 ? "#f59e0b" : "#f43f5e" }} />
-                            </div>
-                            <span className={cn("text-xs font-bold", coverage >= 70 ? "text-emerald-600" : coverage >= 40 ? "text-amber-600" : "text-rose-600")}>
-                              {coverage}%
-                            </span>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+      {data && (
+        <div className="mt-6 space-y-4">
+          <Breakdown title="By district" count={data.byDistrict.length} note="District of the ASHA worker who registered the baby.">
+            <Table head={["District", "Registered", "Screened", "Screenings", "Refer", "Screened by 1 month", "Referrals", "Hospital results"]}>
+              {data.byDistrict.map((d) => (
+                <tr key={d.district} className="border-b border-line last:border-0">
+                  <td className="px-4 py-3 font-semibold text-ink">{d.district}</td>
+                  <td className="px-4 py-3">{d.registered}</td>
+                  <td className="px-4 py-3">{d.screenedChildren}</td>
+                  <td className="px-4 py-3">{d.screenings}</td>
+                  <td className="px-4 py-3">{d.refer}</td>
+                  <td className="px-4 py-3">{pct(d.firstScreenedBy1Month, d.firstScreenings)}</td>
+                  <td className="px-4 py-3">{d.referralsMade}</td>
+                  <td className="px-4 py-3">{d.diagnosesRecorded}</td>
+                </tr>
+              ))}
+            </Table>
+          </Breakdown>
 
-          {/* Footer Note */}
-          <div className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl px-5 py-4 flex items-start gap-3 shadow-sm">
-            <FileText className="w-5 h-5 text-slate-400 dark:text-slate-500 flex-shrink-0" />
-            <p className="text-xs text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
-              This report reflects live data from Firebase Firestore (project: infant-hearing-app). Aggregated statistics are also stored in Neon PostgreSQL for historical trend analysis. For official government submission, export to CSV and attach to district health report.
-            </p>
-          </div>
-        </>
+          <Breakdown title="By ASHA worker" count={activeAshas.length} note="Workers with any activity in this period.">
+            <Table head={["ASHA worker", "District", "Registered", "Screenings", "Refer", "Referrals", "Visits done", "Visits not possible"]}>
+              {activeAshas.map((a) => (
+                <tr key={a.uid} className="border-b border-line last:border-0">
+                  <td className="px-4 py-3">
+                    <p className="font-semibold text-ink">{a.name}</p>
+                    <p className="font-mono text-xs text-slate-500">{a.ashaId ?? "—"}</p>
+                  </td>
+                  <td className="px-4 py-3">{a.district ?? "—"}</td>
+                  <td className="px-4 py-3">{a.registered}</td>
+                  <td className="px-4 py-3">{a.screenings}</td>
+                  <td className="px-4 py-3">{a.refer}</td>
+                  <td className="px-4 py-3">{a.referralsMade}</td>
+                  <td className="px-4 py-3">{a.visitsCompleted}</td>
+                  <td className="px-4 py-3">{a.visitsNotPossible}</td>
+                </tr>
+              ))}
+            </Table>
+          </Breakdown>
+
+          <Breakdown title="Hospital referrals made in this period" count={data.referrals.length}>
+            <Table head={["Date", "Baby", "Hospital", "Step", "Hospital result", "ASHA worker"]}>
+              {data.referrals.map((r) => (
+                <tr key={r.referralId} className="border-b border-line last:border-0">
+                  <td className="whitespace-nowrap px-4 py-3">{formatDate(r.date)}</td>
+                  <td className="px-4 py-3">
+                    <Link href={`/children/${r.childId}`} className="font-semibold text-brand-700 hover:underline">
+                      {r.childName ?? "Unknown baby"}
+                    </Link>
+                    <p className="font-mono text-xs text-slate-500">{r.childCode ?? "—"}</p>
+                  </td>
+                  <td className="px-4 py-3">{r.hospital || <span className="text-slate-400">Not chosen yet</span>}</td>
+                  <td className="px-4 py-3">
+                    <ReferralStatusBadge status={r.status} />
+                  </td>
+                  <td className="px-4 py-3">
+                    <OutcomeBadge outcome={r.outcome} />
+                  </td>
+                  <td className="px-4 py-3">{r.ashaName ?? "—"}</td>
+                </tr>
+              ))}
+            </Table>
+          </Breakdown>
+        </div>
       )}
-    </div>
+    </>
+  );
+}
+
+/** A collapsible table section; nothing to open when it is empty. */
+function Breakdown({ title, count, note, children }: { title: string; count: number; note?: string; children: React.ReactNode }) {
+  if (count === 0) {
+    return (
+      <div className="rounded-xl border border-line bg-white px-5 py-4 text-sm shadow-sm">
+        <span className="font-semibold text-ink">{title}</span>
+        <span className="ml-2 text-slate-500">Nothing in this period.</span>
+      </div>
+    );
+  }
+  return (
+    <details className="group rounded-xl border border-line bg-white shadow-sm">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden">
+        <span>
+          <span className="font-semibold text-ink">{title}</span>
+          <span className="ml-2 rounded bg-slate-100 px-1.5 text-xs text-slate-600">{count}</span>
+          {note && <span className="mt-0.5 block text-xs text-slate-500">{note}</span>}
+        </span>
+        <ChevronDown className="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      <div className="border-t border-line">{children}</div>
+    </details>
   );
 }

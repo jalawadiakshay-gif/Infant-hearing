@@ -1,4 +1,8 @@
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:infant_hearing_app/features/records/services/screening_report_archive.dart';
 import 'package:provider/provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -35,14 +39,14 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> with WidgetsB
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final args = widget.arguments;
       final int ageMonths;
-      
+
       if (args != null && args.containsKey('ageMonths')) {
         ageMonths = args['ageMonths'] as int;
       } else {
         final baby = context.read<BabyProvider>().baby;
         ageMonths = baby?.ageMonths ?? 0;
       }
-      
+
       context.read<QuestionnaireProvider>().initialize(ageMonths);
     });
   }
@@ -76,6 +80,7 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> with WidgetsB
   }
 
   void _onNext(QuestionnaireProvider provider) async {
+    if (provider.isSubmitting) return; // already saving
     if (!provider.currentSectionComplete) {
       _showIncompleteDialog();
       return;
@@ -83,18 +88,31 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> with WidgetsB
 
     if (provider.isLastSection) {
       final args = widget.arguments;
-      final infantId = args != null && args['filledByAsha'] == true
-          ? args['infantId'] as String
-          : context.read<BabyProvider>().baby?.childId ?? '';
-          
+      // Always record against the child the screening was started for.
+      final infantId = (args?['infantId'] as String?) ??
+          context.read<BabyProvider>().baby?.childId ??
+          '';
+
       final ashaProvider = context.read<AshaProvider>();
       final authProvider = context.read<infant_auth.AuthProvider>();
       final parentProvider = context.read<infant_parent.ParentProvider>();
-      final conductedBy = ashaProvider.asha?.userId ?? authProvider.currentUserProfile?.uid ?? parentProvider.parent?.uid ?? '';
+      final conductedBy = FirebaseAuth.instance.currentUser?.uid ??
+          ashaProvider.asha?.userId ??
+          authProvider.currentUserProfile?.uid ??
+          parentProvider.parent?.uid ??
+          '';
 
-      await provider.submit(childId: infantId, conductedBy: conductedBy);
+      final saved = await provider.submit(childId: infantId, conductedBy: conductedBy);
 
       if (!mounted) return;
+      if (saved != null) {
+        // Store the clinical PDF in Firebase for the doctor (background,
+        // offline-safe; never delays the result).
+        unawaited(context.read<ScreeningReportArchive>().archive(
+              saved,
+              child: context.read<BabyProvider>().childById(saved.childId),
+            ));
+      }
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => ChangeNotifierProvider.value(
@@ -114,9 +132,25 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> with WidgetsB
     }
   }
 
-  void _onBack(QuestionnaireProvider provider) {
+  Future<void> _onBack(QuestionnaireProvider provider) async {
+    if (provider.isSubmitting) return; // wait until the result is saved
     if (provider.isFirstSection) {
-      Navigator.of(context).pop();
+      if (provider.answers.isNotEmpty) {
+        final l10n = AppLocalizations.of(context);
+        final leave = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.tr('leaveQuestionnaireQ')),
+            content: Text(l10n.tr('leaveQuestionnaireBody')),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.tr('stay'))),
+              TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.tr('leave'))),
+            ],
+          ),
+        );
+        if (leave != true || !mounted) return;
+      }
+      if (mounted) Navigator.of(context).pop();
     } else {
       _stopTts();
       provider.previousSection();
@@ -285,7 +319,7 @@ class _BottomNavBar extends StatelessWidget {
           if (!provider.isFirstSection) ...[
             Expanded(
               child: AppSecondaryButton(
-                onPressed: onBack,
+                onPressed: provider.isSubmitting ? null : onBack,
                 label: l10n.back,
                 icon: Icons.arrow_back_ios_new_rounded,
               ),
@@ -296,6 +330,7 @@ class _BottomNavBar extends StatelessWidget {
             flex: 2,
             child: AppPrimaryButton(
               onPressed: isComplete ? onNext : null,
+              isLoading: provider.isSubmitting,
               label: isLast ? l10n.submit : l10n.next,
               icon: isLast ? Icons.check_circle_outline : Icons.arrow_forward_ios_rounded,
             ),

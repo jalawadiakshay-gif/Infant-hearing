@@ -1,33 +1,33 @@
 rules_version = '2';
+
+// Baalshravya — screening media (clinical PDF reports and, only with the
+// guardian's consent, session videos). Files sit under the screening's random
+// ID; signed-in users can upload and fetch a file by its exact path, but no
+// one can list the folders or delete files from the app. The admin dashboard
+// reads files through the Admin SDK on its server.
 service firebase.storage {
   match /b/{bucket}/o {
 
-    // BOA review clips: authenticated users only
-    match /boa-review-clips/{fileName} {
-      // Any authenticated user can read (clinician review)
-      allow read: if request.auth != null;
-
-      // Only authenticated users can upload
-      // Max 500 KB, must be video
-      allow write: if request.auth != null &&
-        request.resource.size < 500 * 1024 &&
-        request.resource.contentType.matches('video/.*');
-
-      // Deletion only by admin (or lifecycle function)
-      allow delete: if false;
-    }
-    // Screenings media (video and pdf)
     match /screenings/{screeningId}/{fileName} {
-      allow read: if request.auth != null;
-      // Allow video and pdf uploads from authenticated users
-      // Increased size limit to 50MB for video and PDFs
-      allow write: if request.auth != null &&
-        request.resource.size < 50 * 1024 * 1024 &&
-        (request.resource.contentType.matches('video/.*') || request.resource.contentType.matches('application/pdf'));
+      allow get: if request.auth != null;
+      allow list: if false;
+      allow create, update: if request.auth != null
+          && request.resource.size < 50 * 1024 * 1024
+          && (request.resource.contentType.matches('video/.*')
+              || request.resource.contentType == 'application/pdf');
       allow delete: if false;
     }
 
-    // Block everything else
+    // Older review clips (kept readable for clinicians, never listable).
+    match /boa-review-clips/{fileName} {
+      allow get: if request.auth != null;
+      allow list: if false;
+      allow create, update: if request.auth != null
+          && request.resource.size < 500 * 1024
+          && request.resource.contentType.matches('video/.*');
+      allow delete: if false;
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

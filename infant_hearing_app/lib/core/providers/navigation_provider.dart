@@ -9,4 +9,9 @@ class NavigationProvider extends ChangeNotifier {
     _currentIndex = index;
     notifyListeners();
   }
+
+  /// Silent reset (no rebuild) used when a new session starts.
+  void reset() {
+    _currentIndex = 0;
+  }
 }

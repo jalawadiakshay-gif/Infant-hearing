@@ -1,24 +1,17 @@
 export const dynamic = "force-dynamic";
 
-import { NextResponse } from "next/server";
-import { db } from "@/lib/firebase-admin";
+import { requireAdmin } from "@/lib/require-admin";
+import { loadRecords, serverError } from "@/lib/server/records";
 
+/** Every registered child (no silent cap), newest first. */
 export async function GET(req: Request) {
-  const { searchParams } = new URL(req.url);
-  const limit = parseInt(searchParams.get("limit") ?? "100");
-  const status = searchParams.get("status");
-  const ashaId = searchParams.get("ashaId");
-
+  const auth = await requireAdmin(req);
+  if ("error" in auth) return auth.error;
   try {
-    let query: FirebaseFirestore.Query = db.collection("children").orderBy("createdAt", "desc").limit(limit);
-    if (ashaId) query = query.where("createdBy", "==", ashaId);
-    if (status) query = query.where("status", "==", status);
-
-    const snap = await query.get();
-    const children = snap.docs.map((doc) => ({ childId: doc.id, ...doc.data(), createdAt: doc.data().createdAt?.toDate?.()?.toISOString() ?? null, dob: doc.data().dob?.toDate?.()?.toISOString() ?? null }));
-    return NextResponse.json({ children, total: children.length });
+    const { children } = await loadRecords();
+    children.sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+    return Response.json({ children, total: children.length });
   } catch (err) {
-    return NextResponse.json({ error: String(err) }, { status: 500 });
+    return serverError("api/children", err);
   }
 }
-

@@ -1,228 +1,108 @@
-import 'dart:convert';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:infant_hearing_app/core/constants/app_language.dart';
+import 'package:infant_hearing_app/features/chatbot/services/chat_engine.dart';
 import 'package:infant_hearing_app/features/chatbot/services/chat_message.dart';
-import 'package:infant_hearing_app/features/chatbot/services/chatbot_knowledge_base.dart';
-import 'package:infant_hearing_app/core/config/app_config.dart';
 
+/// The baby-health assistant's conversation.
+///
+/// Answers come from the offline [ChatEngine]: they work without internet,
+/// nothing the parent types leaves the phone, and only baby hearing, baby
+/// health and hospital questions are answered.
 class ChatbotProvider extends ChangeNotifier {
-  static const String _apiEndpoint = 'https://api.anthropic.com/v1/messages';
-  static const String _model = 'claude-sonnet-4-20250514';
-  static const String _apiKey = String.fromEnvironment('ANTHROPIC_API_KEY', defaultValue: '');
+  ChatbotProvider({ChatEngine? engine, this.replyDelay = const Duration(milliseconds: 400)})
+      : engine = engine ?? ChatEngine();
+
+  final ChatEngine engine;
+
+  /// A short pause before an answer appears, so the parent notices it.
+  final Duration replyDelay;
 
   final List<ChatMessage> _messages = [];
   bool _loading = false;
+  bool _disposed = false;
   AppLanguage _language = AppLanguage.english;
+  int _seq = 0;
+
+  /// Bumped by [clearHistory] so an answer still on its way is dropped.
+  int _generation = 0;
 
   List<ChatMessage> get messages => List.unmodifiable(_messages);
   bool get isLoading => _loading;
+  AppLanguage get language => _language;
 
-  // ── Language ─────────────────────────────────────────────────────────────
-  void setLanguage(AppLanguage lang) {
-    _language = lang;
-    // No notifyListeners — language change doesn't change message history
+  void setLanguage(AppLanguage lang) => _language = lang;
+
+  /// Answers a typed or spoken question. Null when the text is empty or an
+  /// answer is still coming.
+  Future<ChatMessage?> sendMessage(String text) async {
+    final question = text.trim();
+    if (question.isEmpty || _loading) return null;
+    final lang = _language.code;
+    final previous = _lastAnswerTopic;
+    _add(MessageRole.user, question, lang);
+    return _respond(lang, () => engine.reply(question, lang, previousTopic: previous));
   }
 
-  // ── Send a message (typed or from voice) ─────────────────────────────────
-  Future<String> sendMessage(String userText) async {
-    if (userText.trim().isEmpty) return '';
-
-    _addMessage(ChatMessage(
-      role: MessageRole.user,
-      content: userText.trim(),
-      timestamp: DateTime.now(),
-    ));
-    _loading = true;
-    notifyListeners();
-
-    final response = await _generateResponse(userText.trim());
-
-    if (response.isEmpty) {
-      _loading = false;
-      notifyListeners();
-      return '';
-    }
-
-    _addMessage(ChatMessage(
-      role: MessageRole.assistant,
-      content: response,
-      timestamp: DateTime.now(),
-    ));
-    _loading = false;
-    notifyListeners();
-    return response;
-  }
-
-  // ── Handle a quick-action button tap ─────────────────────────────────────
-  Future<String> handleQuickAction(String intent) async {
-    // Show the action label as a user message
-    final label = _quickActionLabel(intent);
-    _addMessage(ChatMessage(
-      role: MessageRole.user,
-      content: label,
-      timestamp: DateTime.now(),
-    ));
-    _loading = true;
-    notifyListeners();
-
-    final rawResponse = ChatbotKnowledgeBase.responseForIntent(intent, _language);
-    final response = ChatbotKnowledgeBase.formatResponse(rawResponse, _language);
-
-    _addMessage(ChatMessage(
-      role: MessageRole.assistant,
-      content: response,
-      timestamp: DateTime.now(),
-    ));
-    _loading = false;
-    notifyListeners();
-    return response;
+  /// Answers a topic the parent tapped; the topic title is shown as their question.
+  Future<ChatMessage?> askTopic(String topicId) async {
+    if (_loading || engine.topic(topicId) == null) return null;
+    final lang = _language.code;
+    _add(MessageRole.user, engine.titleOf(topicId, lang), lang);
+    return _respond(lang, () => engine.answerTopic(topicId, lang));
   }
 
   void clearHistory() {
+    _generation++;
     _messages.clear();
+    _loading = false;
     notifyListeners();
   }
 
-  // ── Internal: rule-based first, AI fallback ───────────────────────────────
-  Future<String> _generateResponse(String input) async {
-    // 0. Domain Filter: Enforce child health / infant hearing scope only
-    if (!ChatbotKnowledgeBase.isChildHealthQuery(input)) {
-      return ChatbotKnowledgeBase.formatResponse(
-        ChatbotKnowledgeBase.nonHealthResponse(_language),
-        _language,
-      );
-    }
+  Future<ChatMessage?> _respond(String lang, ChatReply Function() answer) async {
+    final generation = _generation;
+    _loading = true;
+    notifyListeners();
+    if (replyDelay > Duration.zero) await Future<void>.delayed(replyDelay);
+    if (_disposed || generation != _generation) return null;
 
-    // 1. Try rule-based
-    final intent = ChatbotKnowledgeBase.detectIntent(input);
-    if (intent != null) {
-      return ChatbotKnowledgeBase.formatResponse(
-        ChatbotKnowledgeBase.responseForIntent(intent, _language),
-        _language,
-      );
-    }
-
-    // TEMP MOCK: Disable AI API call for frontend development if useMocks is enabled
-    if (AppConfig.useMocks) {
-      await Future.delayed(const Duration(seconds: 1));
-      return ChatbotKnowledgeBase.formatResponse(
-        ChatbotKnowledgeBase.fallback(_language),
-        _language,
-      );
-    }
-
-    // 2. Try AI API
-    if (_apiKey.isNotEmpty) {
-      try {
-        final apiRes = await _callApi(input);
-        return ChatbotKnowledgeBase.formatResponse(apiRes, _language);
-      } catch (e) {
-        debugPrint('[Chatbot] API error: $e');
-      }
-    }
-
-    // 3. Offline fallback
-    return ChatbotKnowledgeBase.formatResponse(
-      ChatbotKnowledgeBase.fallback(_language),
-      _language,
+    final reply = answer();
+    final message = ChatMessage(
+      id: 'm${++_seq}',
+      role: MessageRole.assistant,
+      content: reply.text,
+      timestamp: DateTime.now(),
+      languageCode: lang,
+      kind: reply.kind,
+      topicId: reply.topicId,
+      suggestions: reply.suggestions,
     );
+    _messages.add(message);
+    _loading = false;
+    notifyListeners();
+    return message;
   }
 
-  Future<String> _callApi(String userInput) async {
-    final systemPrompt = '''
-You are a helpful assistant for Baalshravya, an infant hearing screening app used in rural India.
-${_languageInstruction()}
-CRITICAL RULE: You MUST ONLY answer questions related to infant hearing, child health, baby development milestones, screening tests (OAE, ABR, BOA), and ear care.
-If the user asks about ANYTHING unrelated to child health or hearing (such as general knowledge, coding, sports, politics, movies, or finance), you MUST politely refuse to answer and state: "I am a specialized child health and hearing screening assistant. I can only answer questions related to infant hearing and child health."
+  void _add(MessageRole role, String text, String lang) {
+    _messages.add(ChatMessage(
+      id: 'm${++_seq}',
+      role: role,
+      content: text,
+      timestamp: DateTime.now(),
+      languageCode: lang,
+    ));
+  }
 
-Your role:
-- Answer questions about infant hearing loss, OAE, ABR, BOA tests.
-- Explain hearing milestones for babies 0–12 months.
-- Guide caregivers after screening results.
-- Counter misinformation with evidence-based answers.
-Safety: Never diagnose. Never recommend medications. For clinical decisions, say: "Please consult the JNMC Audiology department."
-Keep answers to 3–4 sentences maximum for low-literacy users.
-''';
-
-    final apiMessages = [
-      ..._messages
-          .where((m) => m.type == MessageType.text)
-          .map((m) => {'role': m.isUser ? 'user' : 'assistant', 'content': m.content}),
-      {'role': 'user', 'content': userInput},
-    ];
-
-    final response = await http.post(
-      Uri.parse(_apiEndpoint),
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': _apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: jsonEncode({
-        'model': _model,
-        'max_tokens': 400,
-        'system': systemPrompt,
-        'messages': apiMessages,
-      }),
-    ).timeout(const Duration(seconds: 15));
-
-    if (response.statusCode == 200) {
-      final body = jsonDecode(response.body);
-      return body['content'][0]['text'] as String;
+  /// The topic of the last answer (null if the last reply was not an answer).
+  String? get _lastAnswerTopic {
+    for (final m in _messages.reversed) {
+      if (m.isAssistant) return m.topicId;
     }
-    throw Exception('API ${response.statusCode}');
+    return null;
   }
 
-  String _languageInstruction() {
-    switch (_language) {
-      case AppLanguage.hindi:
-        return 'Respond ONLY in Hindi (हिंदी).';
-      case AppLanguage.kannada:
-        return 'Respond ONLY in Kannada (ಕನ್ನಡ).';
-      case AppLanguage.english:
-        return 'Respond ONLY in English.';
-      case AppLanguage.marathi:
-        return 'Respond ONLY in Marathi (मराठी).';
-    }
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
-
-  String _quickActionLabel(String intent) {
-    switch (_language) {
-      case AppLanguage.hindi:
-        switch (intent) {
-          case ChatbotKnowledgeBase.intentMilestones:        return 'श्रवण मील के पत्थर';
-          case ChatbotKnowledgeBase.intentSymptoms:          return 'लक्षण जांचें';
-          case ChatbotKnowledgeBase.intentBookScreening:     return 'स्क्रीनिंग बुक करें';
-          case ChatbotKnowledgeBase.intentQuestionnaireHelp: return 'प्रश्नावली सहायता';
-          default: return intent;
-        }
-      case AppLanguage.marathi:
-        switch (intent) {
-          case ChatbotKnowledgeBase.intentMilestones:        return 'श्रवण टप्पे';
-          case ChatbotKnowledgeBase.intentSymptoms:          return 'लक्षणे तपासा';
-          case ChatbotKnowledgeBase.intentBookScreening:     return 'तपासणी बुक करा';
-          case ChatbotKnowledgeBase.intentQuestionnaireHelp: return 'प्रश्नावली मदत';
-          default: return intent;
-        }
-      case AppLanguage.kannada:
-        switch (intent) {
-          case ChatbotKnowledgeBase.intentMilestones:        return 'ಶ್ರವಣ ಮೈಲಿಗಲ್ಲುಗಳು';
-          case ChatbotKnowledgeBase.intentSymptoms:          return 'ಲಕ್ಷಣಗಳನ್ನು ಪರಿಶೀಲಿಸಿ';
-          case ChatbotKnowledgeBase.intentBookScreening:     return 'ಸ್ಕ್ರೀನಿಂಗ್ ಬುಕ್ ಮಾಡಿ';
-          case ChatbotKnowledgeBase.intentQuestionnaireHelp: return 'ಪ್ರಶ್ನಾವಳಿ ಸಹಾಯ';
-          default: return intent;
-        }
-      case AppLanguage.english:
-        switch (intent) {
-          case ChatbotKnowledgeBase.intentMilestones:        return 'Hearing Milestones';
-          case ChatbotKnowledgeBase.intentSymptoms:          return 'Check Symptoms';
-          case ChatbotKnowledgeBase.intentBookScreening:     return 'Book Screening';
-          case ChatbotKnowledgeBase.intentQuestionnaireHelp: return 'Questionnaire Help';
-          default: return intent;
-        }
-    }
-  }
-
-  void _addMessage(ChatMessage msg) => _messages.add(msg);
 }

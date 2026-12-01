@@ -18,6 +18,10 @@ class AppUser {
   final String? detailedAddress;
   final String? city;
   final String? state;
+  /// Government ASHA identifier (ASHA workers only).
+  final String? ashaId;
+  /// Primary Health Centre / sub-centre the ASHA worker reports to.
+  final String? phc;
   final DateTime? createdAt;
 
   const AppUser({
@@ -36,6 +40,8 @@ class AppUser {
     this.detailedAddress,
     this.city,
     this.state,
+    this.ashaId,
+    this.phc,
     this.createdAt,
   });
 
@@ -57,6 +63,8 @@ class AppUser {
       detailedAddress: data['detailedAddress'],
       city: data['city'],
       state: data['state'],
+      ashaId: data['ashaId'] as String?,
+      phc: data['phc'] as String?,
       createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
     );
   }
@@ -77,9 +85,11 @@ class AppUser {
       'detailedAddress': detailedAddress,
       'city': city,
       'state': state,
-      'createdAt': createdAt != null
-          ? Timestamp.fromDate(createdAt!)
-          : FieldValue.serverTimestamp(),
+      if (ashaId != null) 'ashaId': ashaId,
+      if (phc != null) 'phc': phc,
+      // Only when known: profiles are saved with merge, so writing a new
+      // time here on every save would overwrite the real creation date.
+      if (createdAt != null) 'createdAt': Timestamp.fromDate(createdAt!),
     };
   }
 
@@ -98,6 +108,8 @@ class AppUser {
     String? detailedAddress,
     String? city,
     String? state,
+    String? ashaId,
+    String? phc,
   }) {
     return AppUser(
       uid: uid,
@@ -115,6 +127,8 @@ class AppUser {
       detailedAddress: detailedAddress ?? this.detailedAddress,
       city: city ?? this.city,
       state: state ?? this.state,
+      ashaId: ashaId ?? this.ashaId,
+      phc: phc ?? this.phc,
       createdAt: createdAt,
     );
   }
@@ -123,6 +137,12 @@ class AppUser {
   bool get isAdmin => role == 'admin';
   bool get isClinician => role == 'clinician';
   bool get isParent => role == 'parent';
+
+  /// A parent profile is complete once the guardian form has been saved
+  /// (the auto-created login profile only has name/phone).
+  bool get isProfileComplete =>
+      name.trim().isNotEmpty &&
+      (relationshipToChild?.trim().isNotEmpty ?? false);
 
   String get userId => uid; // Alias for backward compatibility
 

@@ -1,315 +1,338 @@
 "use client";
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { Search, Play, FileText, Filter, Video, ExternalLink, Mic, ClipboardList, X, Download } from "lucide-react";
-import { cn, getResultBg, formatDate } from "@/lib/utils";
-import type { Screening } from "@/lib/types";
-import PdfViewerModal from "@/components/pdf-viewer-modal";
 
-const TYPE_OPTS = ["all", "boa", "q"];
-const RESULT_OPTS = ["all", "pass", "refer", "monitor", "incomplete"];
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { Download, Play, Stethoscope } from "lucide-react";
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorNotice,
+  FilterChips,
+  inputClass,
+  PageHeader,
+  Pagination,
+  RefreshButton,
+  ResultBadge,
+  ResultLegend,
+  SearchInput,
+  Select,
+  SkeletonRows,
+  Table,
+} from "@/components/ui";
+import VideoModal, { type VideoTarget } from "@/components/video-modal";
+import { ReportButton, useReportViewer } from "@/components/report-viewer";
+import { TEST_HELP, TEST_NAME } from "@/lib/labels";
+import { reportNumber } from "@/lib/report";
+import { useApi } from "@/lib/use-api";
+import { cn, downloadCsv, formatDate, formatDateTime, todayStamp } from "@/lib/utils";
+import type { ResultLevel, ScreeningRow } from "@/lib/types";
 
-function VideoModal({ url, onClose }: { url: string; onClose: () => void }) {
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [onClose]);
+const PAGE = 25;
+type Period = "all" | "7d" | "30d" | "month" | "lastMonth" | "custom";
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: "rgba(15,23,42,0.85)", backdropFilter: "blur(4px)" }}
-      onClick={onClose}
-    >
-      <div
-        className="relative w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-800"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800">
-          <div className="flex items-center gap-2">
-            <Video className="w-4 h-4 text-sky-600" />
-            <span className="text-sm font-bold text-slate-900 dark:text-slate-100">BOA Session Recording</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <a
-              href={url}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-sky-300 hover:text-sky-700 dark:text-sky-400 transition-all shadow-sm"
-            >
-              <Download className="w-3.5 h-3.5" /> Download
-            </a>
-            <button
-              onClick={onClose}
-              className="w-8 h-8 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 dark:text-slate-100 transition-colors shadow-sm"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-        <video src={url} controls autoPlay className="w-full max-h-[65vh] bg-slate-900" />
-        <div className="bg-slate-50 dark:bg-slate-800 border-t border-slate-100 dark:border-slate-800 py-2">
-          <p className="text-center text-xs text-slate-500 dark:text-slate-400 font-medium">
-            Press <kbd className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 dark:text-slate-200 font-bold">Esc</kbd> to close
-          </p>
-        </div>
-      </div>
-    </div>
-  );
+/** [from, to) in milliseconds for a period, or nulls for "no limit". */
+function periodRange(p: Period, from: string, to: string): [number | null, number | null] {
+  const now = new Date();
+  const day = 24 * 60 * 60 * 1000;
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  switch (p) {
+    case "7d":
+      return [startToday - 6 * day, null];
+    case "30d":
+      return [startToday - 29 * day, null];
+    case "month":
+      return [new Date(now.getFullYear(), now.getMonth(), 1).getTime(), null];
+    case "lastMonth":
+      return [new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime(), new Date(now.getFullYear(), now.getMonth(), 1).getTime()];
+    case "custom":
+      return [
+        from ? new Date(`${from}T00:00:00`).getTime() : null,
+        to ? new Date(`${to}T00:00:00`).getTime() + day : null,
+      ];
+    default:
+      return [null, null];
+  }
 }
 
-export default function ScreeningsPage() {
-  const router = useRouter();
-  const [screenings, setScreenings] = useState<Screening[]>([]);
-  const [filtered, setFiltered] = useState<Screening[]>([]);
-  const [loading, setLoading] = useState(true);
+const roleLabel = (role: string | null) => (role === "asha" ? "ASHA worker" : role === "parent" ? "Parent" : role ?? "");
+
+export default function ScreeningReportsPage() {
+  const { data, error, loading, reload } = useApi<{ screenings: ScreeningRow[] }>("/api/screenings");
+  const { openReport, viewer } = useReportViewer();
+  const [video, setVideo] = useState<VideoTarget | null>(null);
   const [search, setSearch] = useState("");
-  const [type, setType] = useState("all");
-  const [result, setResult] = useState("all");
-  const [videoUrl, setVideoUrl] = useState<string | null>(null);
-  const [pdfModal, setPdfModal] = useState<{ url: string; title: string } | null>(null);
+  const [type, setType] = useState<"all" | "q" | "boa">("all");
+  const [result, setResult] = useState<"all" | ResultLevel>("all");
+  const [period, setPeriod] = useState<Period>("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [videoOnly, setVideoOnly] = useState(false);
+  const [page, setPage] = useState(0);
 
-  useEffect(() => {
-    (async () => {
-      setLoading(true);
-      const res = await fetch("/api/screenings?limit=200");
-      const data = await res.json();
-      setScreenings(data.screenings ?? []);
-      setLoading(false);
-    })();
-  }, []);
+  const all = useMemo(() => data?.screenings ?? [], [data]);
 
-  useEffect(() => {
-    const q = search.toLowerCase();
-    setFiltered(
-      screenings.filter((s) => {
-        const matchSearch =
-          !q ||
-          s.childId.toLowerCase().includes(q) ||
-          s.screeningId.toLowerCase().includes(q) ||
-          s.conductedBy?.toLowerCase().includes(q);
-        const matchType = type === "all" || s.type === type;
-        const matchResult = result === "all" || s.result === result;
-        return matchSearch && matchType && matchResult;
-      })
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const [fromT, toT] = periodRange(period, from, to);
+    return all.filter((s) => {
+      if (type !== "all" && s.type !== type) return false;
+      if (result !== "all" && s.result !== result) return false;
+      if (videoOnly && !s.videoUrl) return false;
+      const t = s.date ? new Date(s.date).getTime() : null;
+      if (fromT != null && (t == null || t < fromT)) return false;
+      if (toT != null && (t == null || t >= toT)) return false;
+      if (!q) return true;
+      return [s.childName, s.childCode, s.conductedByName, s.village, s.district, reportNumber(s.type, s.screeningId)]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [all, search, type, result, period, from, to, videoOnly]);
+
+  const reset = <T,>(set: (v: T) => void) => (v: T) => {
+    set(v);
+    setPage(0);
+  };
+  const rows = filtered.slice(page * PAGE, (page + 1) * PAGE);
+  const withReport = all.filter((s) => s.pdfUrl).length;
+
+  const exportCsv = () =>
+    downloadCsv(
+      `Baalshravya_screenings_${todayStamp()}.csv`,
+      ["Date", "Report no.", "Baby", "Child ID", "Village", "District", "Test", "Result", "Risk score %", "AI agreement %",
+        "Done by", "Role", "PDF report", "Session video"],
+      filtered.map((s) => [
+        formatDateTime(s.date),
+        reportNumber(s.type, s.screeningId),
+        s.childName,
+        s.childCode,
+        s.village,
+        s.district,
+        TEST_NAME[s.type],
+        s.result === "new" ? "" : s.result,
+        s.q?.pct != null ? Math.round(s.q.pct) : "",
+        s.b?.aiAgree != null ? Math.round(s.b.aiAgree * 100) : "",
+        s.conductedByName,
+        roleLabel(s.conductedByRole),
+        s.pdfUrl ? "Yes" : "Not uploaded yet",
+        s.videoUrl ? "Yes" : "No",
+      ]),
     );
-  }, [screenings, search, type, result]);
-
-  // Stats
-  const boaTotal = screenings.filter((s) => s.type === "boa").length;
-  const qTotal = screenings.filter((s) => s.type === "q").length;
-  const withVideo = screenings.filter((s) => s.videoUrl).length;
-  const withPdf = screenings.filter((s) => s.pdfUrl).length;
 
   return (
-    <div className="p-6 space-y-5">
-      {videoUrl && <VideoModal url={videoUrl} onClose={() => setVideoUrl(null)} />}
-      {pdfModal && (
-        <PdfViewerModal
-          url={pdfModal.url}
-          title={pdfModal.title}
-          onClose={() => setPdfModal(null)}
-        />
+    <>
+      {viewer}
+      {video && <VideoModal target={video} onClose={() => setVideo(null)} />}
+
+      <PageHeader
+        title="Screening reports"
+        subtitle={
+          data
+            ? `${filtered.length.toLocaleString("en-IN")} of ${all.length.toLocaleString("en-IN")} screenings · ${withReport.toLocaleString("en-IN")} with a PDF report`
+            : "Every questionnaire and BOA hearing test, with the PDF report exactly as made in the app"
+        }
+        actions={
+          <>
+            <RefreshButton onClick={reload} loading={loading} />
+            <Button icon={Download} onClick={exportCsv} disabled={!data || filtered.length === 0}>
+              Download list (CSV)
+            </Button>
+          </>
+        }
+      />
+
+      {error && (
+        <div className="mb-4">
+          <ErrorNotice message={error} onRetry={reload} />
+        </div>
       )}
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Screening Reports</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">{filtered.length} of {screenings.length} records · BOA + Questionnaire</p>
-        </div>
-      </div>
-
-      {/* Stats strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {[
-          { label: "BOA Tests", value: boaTotal, color: "text-sky-600" },
-          { label: "Questionnaires", value: qTotal, color: "text-violet-600" },
-          { label: "Videos Stored", value: withVideo, color: "text-emerald-600" },
-          { label: "PDF Reports", value: withPdf, color: "text-rose-600" },
-        ].map((s) => (
-          <div key={s.label} className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 p-5">
-            <p className={cn("text-3xl font-bold", s.color)}>{s.value}</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-semibold">{s.label}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* Filters */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="flex-1 relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500" />
-          <input
+      <Card className="mb-4">
+        <div className="space-y-3">
+          <SearchInput
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by child ID, screening ID, or ASHA ID…"
-            className="w-full pl-9 pr-4 py-2.5 rounded-xl text-sm bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-4 focus:ring-sky-50 dark:focus:ring-sky-900/20 focus:border-sky-400 dark:focus:border-sky-500 transition-all"
+            onChange={reset(setSearch)}
+            placeholder="Search by baby, child ID, report number, examiner or village"
           />
+          <div className="flex flex-wrap items-center gap-3">
+            <FilterChips
+              value={type}
+              onChange={reset(setType)}
+              options={[
+                { value: "all", label: "All tests" },
+                { value: "q", label: TEST_NAME.q },
+                { value: "boa", label: TEST_NAME.boa },
+              ]}
+            />
+            <FilterChips<"all" | ResultLevel>
+              value={result}
+              onChange={reset(setResult)}
+              options={[
+                { value: "all", label: "Any result" },
+                { value: "refer", label: "Refer" },
+                { value: "monitor", label: "Monitor" },
+                { value: "pass", label: "Pass" },
+              ]}
+            />
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-sm">
+              <span className="mb-1 block font-medium text-slate-700">Period</span>
+              <Select
+                label="Period"
+                value={period}
+                onChange={(v) => reset(setPeriod)(v as Period)}
+                options={[
+                  { value: "all", label: "All time" },
+                  { value: "7d", label: "Last 7 days" },
+                  { value: "30d", label: "Last 30 days" },
+                  { value: "month", label: "This month" },
+                  { value: "lastMonth", label: "Last month" },
+                  { value: "custom", label: "Choose dates…" },
+                ]}
+              />
+            </label>
+            {period === "custom" && (
+              <>
+                <label className="text-sm">
+                  <span className="mb-1 block font-medium text-slate-700">From</span>
+                  <input type="date" value={from} onChange={(e) => reset(setFrom)(e.target.value)} className={cn(inputClass, "w-44")} />
+                </label>
+                <label className="text-sm">
+                  <span className="mb-1 block font-medium text-slate-700">To</span>
+                  <input type="date" value={to} onChange={(e) => reset(setTo)(e.target.value)} className={cn(inputClass, "w-44")} />
+                </label>
+              </>
+            )}
+            <label className="flex h-10 items-center gap-2 text-sm font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={videoOnly}
+                onChange={(e) => reset(setVideoOnly)(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 accent-brand-600"
+              />
+              Only with session video
+            </label>
+          </div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Filter className="w-4 h-4 text-slate-400 dark:text-slate-500" />
-          {TYPE_OPTS.map((t) => (
-            <button
-              key={t}
-              onClick={() => setType(t)}
-              className={cn(
-                "px-3 py-2 rounded-xl text-xs font-bold capitalize transition-all shadow-sm",
-                type === t
-                  ? "bg-violet-50 text-violet-700 border border-violet-200"
-                  : "bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 dark:text-slate-100"
-              )}
-            >
-              {t === "q" ? "Questionnaire" : t === "boa" ? "BOA" : "All Types"}
-            </button>
-          ))}
-          {RESULT_OPTS.map((r) => (
-            <button
-              key={r}
-              onClick={() => setResult(r)}
-              className={cn(
-                "px-3 py-2 rounded-xl text-xs font-bold capitalize transition-all shadow-sm",
-                result === r
-                  ? "bg-sky-50 dark:bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-200 dark:border-sky-500/30"
-                  : "bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 dark:text-slate-100"
-              )}
-            >
-              {r === "all" ? "All Results" : r}
-            </button>
-          ))}
-        </div>
-      </div>
+      </Card>
 
-      {/* Table */}
-      <div className="bg-white dark:bg-slate-900 shadow-sm rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50">
-                {["Date", "Type", "Result", "BOA Outcome", "Child ID", "ASHA", "Media", ""].map((h) => (
-                  <th
-                    key={h}
-                    className="px-5 py-3 text-left text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider"
-                  >
-                    {h}
-                  </th>
-                ))}
+      <ResultLegend className="mb-4" />
+
+      <Card padded={false}>
+        {/* Phones: one card per screening, with the report button visible */}
+        <div className="md:hidden">
+          {loading && !data ? (
+            <div className="divide-y divide-line">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="space-y-2 px-4 py-4">
+                  <div className="h-4 w-1/2 animate-pulse rounded bg-slate-100" />
+                  <div className="h-3 w-3/4 animate-pulse rounded bg-slate-100" />
+                </div>
+              ))}
+            </div>
+          ) : filtered.length === 0 ? (
+            <EmptyState
+              icon={Stethoscope}
+              title={all.length === 0 ? "No screenings yet" : "No screenings match"}
+              message={all.length === 0 ? "Screenings done in the mobile app appear here." : "Try another search or period."}
+            />
+          ) : (
+            <ul className="divide-y divide-line">
+              {rows.map((s) => (
+                <li key={s.screeningId} className="px-4 py-3.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <Link href={`/children/${s.childId}`} className="font-semibold text-brand-700 hover:underline">
+                        {s.childName ?? "Unknown baby"}
+                      </Link>
+                      <p className="text-xs text-slate-500">
+                        {TEST_NAME[s.type]} · {formatDate(s.date)}
+                      </p>
+                      <p className="font-mono text-xs text-slate-500">{reportNumber(s.type, s.screeningId)}</p>
+                    </div>
+                    <ResultBadge result={s.result} />
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <ReportButton s={s} onOpen={openReport} small />
+                    {s.videoUrl && (
+                      <Button
+                        icon={Play}
+                        className="h-8 px-3 text-xs"
+                        onClick={() =>
+                          setVideo({ url: s.videoUrl!, trials: s.b?.trials, title: `${s.childName ?? "BOA test"} · ${formatDate(s.date)}` })
+                        }
+                      >
+                        Video
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="hidden md:block">
+          <Table head={["Date", "Baby", "Test", "Result", "Done by", "PDF report"]}>
+            {loading && !data ? (
+              <SkeletonRows rows={8} cols={6} />
+            ) : filtered.length === 0 ? (
+              <tr>
+                <td colSpan={6}>
+                  <EmptyState
+                    icon={Stethoscope}
+                    title={all.length === 0 ? "No screenings yet" : "No screenings match"}
+                    message={all.length === 0 ? "Screenings done in the mobile app appear here." : "Try another search or period."}
+                  />
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                Array.from({ length: 8 }).map((_, i) => (
-                  <tr key={i} className="border-b border-slate-50">
-                    {Array.from({ length: 8 }).map((__, j) => (
-                      <td key={j} className="px-5 py-3">
-                        <div className="h-4 rounded-lg animate-pulse bg-slate-100 w-4/5" />
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-5 py-8 text-center text-slate-500 dark:text-slate-400 font-medium">
-                    No screenings found
+            ) : (
+              rows.map((s) => (
+                <tr key={s.screeningId} className="border-b border-line align-top last:border-0">
+                  <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                    {formatDate(s.date)}
+                    <p className="font-mono text-xs text-slate-500">{reportNumber(s.type, s.screeningId)}</p>
+                  </td>
+                  <td className="px-4 py-3">
+                    <Link href={`/children/${s.childId}`} className="font-semibold text-brand-700 hover:underline">
+                      {s.childName ?? "Unknown baby"}
+                    </Link>
+                    <p className="text-xs text-slate-500">{[s.childCode, s.village].filter(Boolean).join(" · ") || "—"}</p>
+                  </td>
+                  <td className="px-4 py-3 text-slate-800" title={TEST_HELP[s.type]}>
+                    {TEST_NAME[s.type]}
+                  </td>
+                  <td className="px-4 py-3">
+                    <ResultBadge result={s.result} />
+                  </td>
+                  <td className="px-4 py-3 text-slate-700">
+                    {s.conductedByName ?? "—"}
+                    <p className="text-xs text-slate-500">{roleLabel(s.conductedByRole)}</p>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ReportButton s={s} onOpen={openReport} small />
+                      {s.videoUrl && (
+                        <Button
+                          icon={Play}
+                          className="h-8 px-3 text-xs"
+                          onClick={() =>
+                            setVideo({ url: s.videoUrl!, trials: s.b?.trials, title: `${s.childName ?? "BOA test"} · ${formatDate(s.date)}` })
+                          }
+                        >
+                          Video
+                        </Button>
+                      )}
+                    </div>
                   </td>
                 </tr>
-              ) : (
-                filtered.map((s) => (
-                  <tr key={s.screeningId} className="border-b border-slate-100 dark:border-slate-800 table-row-hover hover:bg-slate-50 dark:hover:bg-slate-800 dark:bg-slate-800 cursor-pointer" onClick={() => router.push(`/children/${s.childId}`)}>
-                    <td className="px-5 py-3 text-slate-600 dark:text-slate-300 text-xs whitespace-nowrap font-medium">
-                      {s.date ? formatDate(s.date) : "—"}
-                    </td>
-
-                    <td className="px-5 py-3">
-                      <span className={cn(
-                        "badge text-[10px] flex items-center gap-1 w-fit",
-                        s.type === "boa"
-                          ? "bg-sky-50 dark:bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-200 dark:border-sky-500/30"
-                          : "bg-violet-50 text-violet-700 border-violet-200"
-                      )}>
-                        {s.type === "boa" ? <Mic className="w-2.5 h-2.5" /> : <ClipboardList className="w-2.5 h-2.5" />}
-                        {s.type === "boa" ? "BOA" : "Q"}
-                      </span>
-                    </td>
-
-                    <td className="px-5 py-3">
-                      <span className={cn("badge text-[10px] capitalize", getResultBg(s.result))}>
-                        {s.result}
-                      </span>
-                    </td>
-
-                    <td className="px-5 py-3 text-slate-600 dark:text-slate-300 text-xs font-medium">
-                      {(s as any).b?.outcome
-                        ? (s as any).b.outcome.replace(/([A-Z])/g, " $1").trim()
-                        : "—"}
-                    </td>
-
-                    <td className="px-5 py-3">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); router.push(`/children/${s.childId}`); }}
-                        className="flex items-center gap-1 text-sky-600 hover:text-sky-700 dark:text-sky-400 transition-colors font-mono text-xs font-semibold"
-                        title="View child profile"
-                      >
-                        {s.childId.slice(0, 8)}…
-                        <ExternalLink className="w-3 h-3" />
-                      </button>
-                    </td>
-
-                    <td className="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs font-mono font-medium">
-                      {s.conductedBy?.slice(0, 8)}…
-                    </td>
-
-                    <td className="px-5 py-3">
-                      <div className="flex items-center gap-2">
-                        {s.videoUrl ? (
-                          <button
-                            onClick={(e) => { e.stopPropagation(); setVideoUrl(s.videoUrl!); }}
-                            className="w-8 h-8 rounded-lg bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/30 flex items-center justify-center text-sky-600 hover:bg-sky-100 transition-all shadow-sm"
-                            title="Play BOA video"
-                          >
-                            <Play className="w-3.5 h-3.5 fill-current" />
-                          </button>
-                        ) : (
-                          <div className="w-8 h-8" />
-                        )}
-                        {s.pdfUrl ? (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPdfModal({
-                                url: s.pdfUrl!,
-                                title: `${s.type === "boa" ? "BOA" : "Questionnaire"} Report — ${s.childId.slice(0, 8)}`,
-                              });
-                            }}
-                            className="w-8 h-8 rounded-lg bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 flex items-center justify-center text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-all shadow-sm"
-                            title="View PDF report"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                          </button>
-                        ) : (
-                          <div className="w-8 h-8" />
-                        )}
-                        {!s.videoUrl && !s.pdfUrl && (
-                          <span className="text-slate-400 dark:text-slate-500 text-xs italic">—</span>
-                        )}
-                      </div>
-                    </td>
-
-                    <td className="px-5 py-3 text-right">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); router.push(`/children/${s.childId}`); }}
-                        className="text-xs font-semibold text-slate-400 dark:text-slate-500 hover:text-sky-600 dark:hover:text-sky-400 transition-colors whitespace-nowrap inline-flex items-center gap-1"
-                      >
-                        View <ExternalLink className="w-3 h-3" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+              ))
+            )}
+          </Table>
         </div>
-      </div>
-    </div>
+        <Pagination page={page} pageSize={PAGE} total={filtered.length} onPage={setPage} />
+      </Card>
+    </>
   );
 }

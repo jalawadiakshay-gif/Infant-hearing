@@ -6,8 +6,12 @@ class Child {
   final String childId;
 
   /// Human-readable unique code shown to caregivers and ASHA workers.
-  /// Format: BSV-MH-YYMM-XXXX (e.g. BSV-MH-2608-4823)
+  /// Format: BSV-MH-YYMM-XXXXXX (e.g. BSV-MH-2608-K7Q2MZ); older records have 4 digits.
   final String? childCode;
+
+  /// Government RCH-portal / MCP-card number recorded by the ASHA worker,
+  /// so the record can be matched with the official child register.
+  final String? rchId;
 
   final String name;
   final DateTime dob;
@@ -16,7 +20,7 @@ class Child {
   final String parentPhone;
   final String? village;
   final String createdBy; // UID of ASHA worker
-  
+
   // Birth Details & Medical Information
   final double? birthWeight;
   final int? gestationalAge;
@@ -38,7 +42,7 @@ class Child {
   final String? lastScreeningType; // 'q', 'boa'
   final String? lastScreeningResult; // 'pass', 'refer', 'monitor'
   final String? status; // 'new', 'pass', 'refer', 'monitor'
-  
+
   // Embedded followup (max 1 active followup)
   final DateTime? followupDate;
   final String? followupNotes;
@@ -49,6 +53,7 @@ class Child {
   const Child({
     required this.childId,
     this.childCode,
+    this.rchId,
     required this.name,
     required this.dob,
     required this.gender,
@@ -76,19 +81,20 @@ class Child {
 
   factory Child.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>;
-    
+
     // Parse nested risk map
     final risk = data['risk'] as Map<String, dynamic>? ?? {};
-    
+
     // Parse nested lastScreening map
     final last = data['lastScreening'] as Map<String, dynamic>?;
-    
+
     // Parse nested followup map
     final fu = data['followup'] as Map<String, dynamic>?;
 
     return Child(
       childId: doc.id,
       childCode: data['childCode'] as String?,
+      rchId: data['rchId'] as String?,
       name: data['name'] ?? '',
       dob: (data['dob'] as Timestamp).toDate(),
       gender: data['gender'] ?? '',
@@ -125,6 +131,7 @@ class Child {
       'village': village,
       'createdBy': createdBy,
       if (childCode != null) 'childCode': childCode,
+      if (rchId != null && rchId!.isNotEmpty) 'rchId': rchId,
       'birthWeight': birthWeight,
       'gestationalAge': gestationalAge,
       'birthType': birthType,
@@ -146,15 +153,63 @@ class Child {
         'notes': followupNotes,
         'done': followupDone ?? false,
       },
-      'createdAt': createdAt != null
-          ? Timestamp.fromDate(createdAt!)
-          : FieldValue.serverTimestamp(),
+      // Device time, so a record made offline has its date at once.
+      'createdAt': Timestamp.fromDate(createdAt ?? DateTime.now()),
     };
+  }
+
+  /// Applies the values from the edit form. Unlike [copyWith], a null here
+  /// *clears* the stored value — e.g. a birth weight or RCH number entered by
+  /// mistake can be removed. NICU days are dropped when NICU is unticked.
+  Child withEditedDetails({
+    required String name,
+    required DateTime dob,
+    required String gender,
+    required String parentName,
+    required String parentPhone,
+    required String? village,
+    required String? rchId,
+    required double? birthWeight,
+    required int? gestationalAge,
+    required String? birthType,
+    required bool riskNicu,
+    required int? nicuDuration,
+    required String? hospitalName,
+  }) {
+    return Child(
+      childId: childId,
+      childCode: childCode,
+      rchId: rchId,
+      name: name,
+      dob: dob,
+      gender: gender,
+      parentName: parentName,
+      parentPhone: parentPhone,
+      village: village,
+      createdBy: createdBy,
+      birthWeight: birthWeight,
+      gestationalAge: gestationalAge,
+      birthType: birthType,
+      riskNicu: riskNicu,
+      nicuDuration: riskNicu ? nicuDuration : null,
+      hospitalName: hospitalName,
+      pediatricianName: pediatricianName,
+      hearingScreeningStatus: hearingScreeningStatus,
+      lastScreeningDate: lastScreeningDate,
+      lastScreeningType: lastScreeningType,
+      lastScreeningResult: lastScreeningResult,
+      status: status,
+      followupDate: followupDate,
+      followupNotes: followupNotes,
+      followupDone: followupDone,
+      createdAt: createdAt,
+    );
   }
 
   Child copyWith({
     String? childId,
     String? childCode,
+    String? rchId,
     String? name,
     DateTime? dob,
     String? gender,
@@ -180,6 +235,7 @@ class Child {
     return Child(
       childId: childId ?? this.childId,
       childCode: childCode ?? this.childCode,
+      rchId: rchId ?? this.rchId,
       name: name ?? this.name,
       dob: dob ?? this.dob,
       gender: gender ?? this.gender,

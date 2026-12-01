@@ -2,24 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:infant_hearing_app/core/constants/app_language.dart';
 
+/// The app's language. English is the default; the user can switch at any
+/// time (first screen, Home, Profile) and the choice is remembered.
 class LanguageProvider extends ChangeNotifier {
   static const String _key = 'selected_language_code';
-  static const String _firstRunKey = 'is_first_run';
 
-  AppLanguage _language = AppLanguage.english;
+  /// Used until the user chooses another language.
+  static const AppLanguage defaultLanguage = AppLanguage.english;
+
+  AppLanguage _language = defaultLanguage;
   bool _initialized = false;
-  bool _isFirstRun = true;
-
-  LanguageProvider() {
-    _language = _getSystemAppLanguage();
-  }
 
   // ── Getters ──────────────────────────────────────────────────────────────
   AppLanguage get language => _language;
   AppLanguage get currentLanguage => _language;
   Locale get locale => Locale(_language.code);
   bool get initialized => _initialized;
-  bool get isFirstRun => _isFirstRun;
 
   String get languageCode => _language.code;
   String get ttsLocale => _language.ttsLocale;
@@ -29,34 +27,16 @@ class LanguageProvider extends ChangeNotifier {
   Future<void> initialize() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(_key);
-    _isFirstRun = prefs.getBool(_firstRunKey) ?? true;
-    
-    if (saved != null) {
-      _language = AppLanguage.fromCode(saved);
-    } else {
-      _language = _getSystemAppLanguage();
-    }
-    
+    _language = saved != null ? AppLanguage.fromCode(saved) : defaultLanguage;
     _initialized = true;
     notifyListeners();
-  }
-
-  AppLanguage _getSystemAppLanguage() {
-    return AppLanguage.english;
   }
 
   // ── Mutation ─────────────────────────────────────────────────────────────
   Future<void> setLanguage(AppLanguage lang) async {
     _language = lang;
-    _isFirstRun = false;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_key, lang.code);
-    await prefs.setBool(_firstRunKey, false);
     notifyListeners();
-  }
-
-  Future<void> setLocale(Locale locale) async {
-    final lang = AppLanguage.fromCode(locale.languageCode);
-    await setLanguage(lang);
   }
 }

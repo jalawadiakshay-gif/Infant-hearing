@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -5,6 +6,14 @@ import '../models/questionnaire_models.dart';
 import 'package:infant_hearing_app/core/localization/app_localizations.dart';
 
 enum ReportType { parent, clinical }
+
+/// Replaces signs the bundled PDF fonts cannot draw with plain equivalents,
+/// so no character silently disappears from a report (e.g. "≥37 weeks").
+String pdfSafeText(String text) => text
+    .replaceAll('≥', '>=')
+    .replaceAll('≤', '<=')
+    .replaceAll('✓', 'Yes')
+    .replaceAll('✔', 'Yes');
 
 class QuestionnaireReportService {
   late pw.Font _fontRegular;
@@ -43,6 +52,8 @@ class QuestionnaireReportService {
     required Map<String, AnswerValue> answers,
     required String langCode,
     required AppLocalizations l10n,
+    DateTime? screeningDate,
+    String? childCode,
   }) async {
     await _initFonts();
     final pdf = pw.Document();
@@ -66,7 +77,7 @@ class QuestionnaireReportService {
           return [
             _buildHeader(isClinical, l10n),
             pw.SizedBox(height: 20),
-            _buildChildInfo(babyName, age, result.riskPercentage, screeningId, l10n),
+            _buildChildInfo(babyName, age, screeningId, l10n, screeningDate: screeningDate, childCode: childCode),
             pw.SizedBox(height: 20),
             _buildOutcomeHeroCard(result.result, l10n),
             pw.SizedBox(height: 15),
@@ -75,7 +86,7 @@ class QuestionnaireReportService {
             _buildScreeningTimeline(l10n),
             pw.SizedBox(height: 20),
             _buildFollowUpActions(result.result, l10n),
-            
+
             if (isClinical) ...[
               pw.SizedBox(height: 30),
               _buildClinicalSummary(result, sections, langCode, l10n),
@@ -123,7 +134,8 @@ class QuestionnaireReportService {
     );
   }
 
-  pw.Widget _buildChildInfo(String name, String age, double riskPercentage, String screeningId, AppLocalizations l10n) {
+  pw.Widget _buildChildInfo(String name, String age, String screeningId, AppLocalizations l10n,
+      {DateTime? screeningDate, String? childCode}) {
     return pw.Container(
       padding: const pw.EdgeInsets.all(15),
       decoration: pw.BoxDecoration(
@@ -138,21 +150,27 @@ class QuestionnaireReportService {
           pw.Divider(color: PdfColors.grey400),
           pw.SizedBox(height: 5),
           pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  _infoRow(l10n.pdfChildName, name),
-                  _infoRow(l10n.pdfAgeLabel, '$age ${l10n.pdfMonths}'),
-                ],
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    _infoRow(l10n.pdfChildName, name),
+                    if (childCode != null && childCode.isNotEmpty) _infoRow(l10n.tr('childId'), childCode),
+                    _infoRow(l10n.pdfAgeLabel, _ageText(age, l10n)),
+                  ],
+                ),
               ),
-              pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  _infoRow(l10n.pdfScreeningDate, DateTime.now().toLocal().toString().split(' ')[0]),
-                  _infoRow(l10n.pdfScreeningId, screeningId),
-                ],
+              pw.SizedBox(width: 12),
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    _infoRow(l10n.pdfScreeningDate, _ymd(screeningDate ?? DateTime.now())),
+                    _infoRow(l10n.pdfScreeningId, screeningId),
+                  ],
+                ),
               ),
             ],
           ),
@@ -161,14 +179,24 @@ class QuestionnaireReportService {
     );
   }
 
+  /// "3" -> "3 months", "1" -> "1 month"; text that already carries its unit is kept as is.
+  static String _ageText(String age, AppLocalizations l10n) {
+    final n = int.tryParse(age.trim());
+    if (n == null) return age;
+    return '$n ${n == 1 ? l10n.tr('pdfMonth') : l10n.pdfMonths}';
+  }
+
+  static String _ymd(DateTime d) => d.toLocal().toString().split(' ')[0];
+
   pw.Widget _infoRow(String label, String value) {
     return pw.Padding(
       padding: const pw.EdgeInsets.symmetric(vertical: 3),
       child: pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          pw.SizedBox(width: 100, child: pw.Text(label, style: _textStyle(fontSize: 10, color: PdfColors.grey700))),
+          pw.SizedBox(width: 90, child: pw.Text(label, style: _textStyle(fontSize: 10, color: PdfColors.grey700))),
           pw.Text(': ', style: _textStyle(fontSize: 10, color: PdfColors.grey700)),
-          pw.Text(value, style: _textStyle(isBold: true, fontSize: 10)),
+          pw.Expanded(child: pw.Text(value, style: _textStyle(isBold: true, fontSize: 10))),
         ],
       ),
     );
@@ -282,7 +310,19 @@ class QuestionnaireReportService {
               color: isCompleted ? PdfColors.green : PdfColors.grey400,
             ),
             child: pw.Center(
-              child: isCompleted ? pw.Text('✓', style: _textStyle(fontSize: 8, color: PdfColors.white)) : pw.SizedBox(),
+              // Drawn tick: the bundled fonts have no check-mark glyph.
+              child: isCompleted
+                  ? pw.CustomPaint(
+                      size: const PdfPoint(12, 12),
+                      painter: (canvas, size) => canvas
+                        ..setStrokeColor(PdfColors.white)
+                        ..setLineWidth(1.4)
+                        ..moveTo(3, 6.2)
+                        ..lineTo(5.2, 4)
+                        ..lineTo(9, 8.2)
+                        ..strokePath(),
+                    )
+                  : pw.SizedBox(),
             ),
           ),
           pw.SizedBox(width: 10),
@@ -342,7 +382,14 @@ class QuestionnaireReportService {
       child: pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          pw.Text('⚠ ', style: _textStyle(fontSize: 14, color: PdfColor.fromHex('#F57F17'))),
+          // Drawn warning badge: the bundled fonts have no warning-sign glyph.
+          pw.Container(
+            width: 14,
+            height: 14,
+            margin: const pw.EdgeInsets.only(right: 6, top: 1),
+            decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, color: PdfColor.fromHex('#F57F17')),
+            child: pw.Center(child: pw.Text('!', style: _textStyle(isBold: true, fontSize: 9, color: PdfColors.white))),
+          ),
           pw.Expanded(
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -442,7 +489,7 @@ class QuestionnaireReportService {
                   child: pw.Row(
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
-                      pw.Expanded(child: pw.Text(q.localizedText(langCode), style: _textStyle(fontSize: 9))),
+                      pw.Expanded(child: pw.Text(pdfSafeText(q.localizedText(langCode)), style: _textStyle(fontSize: 9))),
                       pw.SizedBox(width: 10),
                       pw.SizedBox(width: 50, child: pw.Text(ansText, style: _textStyle(isBold: true, fontSize: 9), textAlign: pw.TextAlign.right)),
                     ],
@@ -457,7 +504,8 @@ class QuestionnaireReportService {
     );
   }
 
-  Future<void> generateAndShareReport({
+  /// The report as PDF bytes (used for the copy stored in Firebase).
+  Future<Uint8List> generateReportBytes({
     required ReportType reportType,
     required String babyName,
     required String age,
@@ -467,6 +515,8 @@ class QuestionnaireReportService {
     required Map<String, AnswerValue> answers,
     required String langCode,
     required AppLocalizations l10n,
+    DateTime? screeningDate,
+    String? childCode,
   }) async {
     final pdf = await _createDocument(
       reportType: reportType,
@@ -478,6 +528,37 @@ class QuestionnaireReportService {
       answers: answers,
       langCode: langCode,
       l10n: l10n,
+      screeningDate: screeningDate,
+      childCode: childCode,
+    );
+    return pdf.save();
+  }
+
+  Future<void> generateAndShareReport({
+    required ReportType reportType,
+    required String babyName,
+    required String age,
+    required String screeningId,
+    required ScoringResult result,
+    required List<QuestionnaireSection> sections,
+    required Map<String, AnswerValue> answers,
+    required String langCode,
+    required AppLocalizations l10n,
+    DateTime? screeningDate,
+    String? childCode,
+  }) async {
+    final pdf = await _createDocument(
+      reportType: reportType,
+      babyName: babyName,
+      age: age,
+      screeningId: screeningId,
+      result: result,
+      sections: sections,
+      answers: answers,
+      langCode: langCode,
+      l10n: l10n,
+      screeningDate: screeningDate,
+      childCode: childCode,
     );
 
     final typeStr = reportType == ReportType.clinical ? 'Clinical' : 'Parent';

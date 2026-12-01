@@ -2,12 +2,18 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>The camera records the infant during the hearing test (BOA) so responses to sound can be observed and reviewed.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>The microphone is used for voice input and to check that the room is quiet enough for the hearing test.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Speech recognition lets you answer questions by voice.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Infant Hearing App</string>
+	<string>Baalshravya</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

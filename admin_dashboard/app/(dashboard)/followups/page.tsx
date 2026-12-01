@@ -1,144 +1,172 @@
 "use client";
-import { useEffect, useState } from "react";
-import { AlertTriangle, CalendarCheck, Clock } from "lucide-react";
-import { cn, formatDate, formatRelativeDate } from "@/lib/utils";
-import type { Followup } from "@/lib/types";
 
-export default function FollowupsPage() {
-  const [followups, setFollowups] = useState<Followup[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [showOverdue, setShowOverdue] = useState(false);
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { CalendarCheck, Download } from "lucide-react";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  ErrorNotice,
+  FilterChips,
+  PageHeader,
+  Pagination,
+  RefreshButton,
+  SearchInput,
+  SkeletonRows,
+  Table,
+} from "@/components/ui";
+import { PURPOSE_LABELS, VISIT_OUTCOME_LABELS } from "@/lib/analytics";
+import { useApi } from "@/lib/use-api";
+import { downloadCsv, formatDate, todayStamp } from "@/lib/utils";
+import type { FollowupRow } from "@/lib/types";
 
-  useEffect(() => {
-    (async () => {
-      setLoading(true);
-      const res = await fetch("/api/followups");
-      const data = await res.json();
-      setFollowups(data.followups ?? []);
-      setLoading(false);
-    })();
-  }, []);
+const PAGE = 25;
+type View = "overdue" | "upcoming" | "completed" | "all";
 
-  const now = new Date();
-  const allFollowups = followups;
-  const overdueCount = followups.filter((f) => !f.completed && f.visitDate && new Date(f.visitDate) < now).length;
-  const upcomingCount = followups.filter((f) => !f.completed && f.visitDate && new Date(f.visitDate) >= now).length;
-  const completedCount = followups.filter((f) => f.completed).length;
+export default function HomeVisitsPage() {
+  const { data, error, loading, reload } = useApi<{ followups: FollowupRow[] }>("/api/followups");
+  const [view, setView] = useState<View>("overdue");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
 
-  const displayed = showOverdue
-    ? allFollowups.filter((f) => !f.completed && f.visitDate && new Date(f.visitDate) < now)
-    : allFollowups;
+  const all = useMemo(() => data?.followups ?? [], [data]);
+  const counts = useMemo(
+    () => ({
+      overdue: all.filter((f) => f.isOverdue).length,
+      upcoming: all.filter((f) => !f.completed && !f.isOverdue).length,
+      completed: all.filter((f) => f.completed).length,
+    }),
+    [all],
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const base =
+      view === "overdue"
+        ? all.filter((f) => f.isOverdue).sort((a, b) => b.daysOverdue - a.daysOverdue)
+        : view === "upcoming"
+          ? all.filter((f) => !f.completed && !f.isOverdue)
+          : view === "completed"
+            ? all.filter((f) => f.completed).sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""))
+            : all;
+    if (!q) return base;
+    return base.filter((f) =>
+      [f.childName, f.childCode, f.ashaName, f.village, f.district].filter(Boolean).some((v) => String(v).toLowerCase().includes(q)),
+    );
+  }, [all, view, search]);
+  const rows = filtered.slice(page * PAGE, (page + 1) * PAGE);
+  const reset = <T,>(set: (v: T) => void) => (v: T) => {
+    set(v);
+    setPage(0);
+  };
+
+  const exportCsv = () =>
+    downloadCsv(
+      `Baalshravya_home_visits_${todayStamp()}.csv`,
+      ["Visit date", "Baby", "Child ID", "Village", "District", "Reason", "Status", "Days overdue", "Done on", "ASHA worker", "Notes"],
+      filtered.map((f) => [
+        formatDate(f.visitDate),
+        f.childName,
+        f.childCode,
+        f.village,
+        f.district,
+        PURPOSE_LABELS[f.purpose ?? ""] ?? "Home visit",
+        f.completed ? VISIT_OUTCOME_LABELS[f.outcome ?? "done"] ?? "Visit done" : f.isOverdue ? "Overdue" : "Planned",
+        f.isOverdue ? f.daysOverdue : "",
+        formatDate(f.completedAt),
+        f.ashaName,
+        f.notes,
+      ]),
+    );
 
   return (
-    <div className="p-6 space-y-5">
-      <div>
-        <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Follow-up Visits</h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">{followups.length} total follow-ups</p>
-      </div>
+    <>
+      <PageHeader
+        title="Home visits"
+        subtitle="Visits by ASHA workers. They are planned automatically after a Monitor or Refer result."
+        actions={
+          <>
+            <RefreshButton onClick={reload} loading={loading} />
+            <Button icon={Download} onClick={exportCsv} disabled={!data || filtered.length === 0}>
+              Download list (CSV)
+            </Button>
+          </>
+        }
+      />
 
-      {/* Summary cards */}
-      <div className="grid grid-cols-3 gap-4">
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 card-hover border border-rose-200 shadow-sm">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 rounded-xl bg-rose-50 flex items-center justify-center">
-              <AlertTriangle className="w-5 h-5 text-rose-600" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-slate-900 dark:text-slate-100">{overdueCount}</p>
-              <p className="text-xs font-semibold text-rose-600">Overdue</p>
-            </div>
-          </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Missed scheduled visits requiring immediate attention</p>
+      {error && (
+        <div className="mb-4">
+          <ErrorNotice message={error} onRetry={reload} />
         </div>
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 card-hover border border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 rounded-xl bg-sky-50 dark:bg-sky-500/10 flex items-center justify-center">
-              <Clock className="w-5 h-5 text-sky-600" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-slate-900 dark:text-slate-100">{upcomingCount}</p>
-              <p className="text-xs font-semibold text-sky-600">Upcoming</p>
-            </div>
-          </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Scheduled visits in the future</p>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 card-hover border border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center">
-              <CalendarCheck className="w-5 h-5 text-emerald-600" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-slate-900 dark:text-slate-100">{completedCount}</p>
-              <p className="text-xs font-semibold text-emerald-600">Completed</p>
-            </div>
-          </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Successfully completed follow-up visits</p>
-        </div>
-      </div>
+      )}
 
-      {/* Filter toggle */}
-      <div className="flex items-center gap-3 bg-white dark:bg-slate-900 p-1 rounded-xl w-fit border border-slate-200 dark:border-slate-800 shadow-sm">
-        <button onClick={() => setShowOverdue(false)}
-          className={cn("px-4 py-2 rounded-lg text-sm font-bold transition-all", !showOverdue ? "bg-sky-50 dark:bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-200 dark:border-sky-500/30 shadow-sm" : "bg-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:text-slate-200")}>
-          All Follow-ups
-        </button>
-        <button onClick={() => setShowOverdue(true)}
-          className={cn("px-4 py-2 rounded-lg text-sm font-bold transition-all flex items-center gap-2", showOverdue ? "bg-rose-50 text-rose-700 border border-rose-200 shadow-sm" : "bg-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:text-slate-200")}>
-          {overdueCount > 0 && <span className="w-4 h-4 rounded-full bg-rose-500 text-[9px] font-bold text-white flex items-center justify-center">{overdueCount}</span>}
-          Overdue Only
-        </button>
-      </div>
+      <Card className="mb-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          <FilterChips<View>
+            value={view}
+            onChange={reset(setView)}
+            options={[
+              { value: "overdue", label: "Overdue", count: counts.overdue },
+              { value: "upcoming", label: "Planned", count: counts.upcoming },
+              { value: "completed", label: "Done", count: counts.completed },
+              { value: "all", label: "All", count: all.length },
+            ]}
+          />
+          <SearchInput value={search} onChange={reset(setSearch)} placeholder="Search by baby, ASHA worker or village" className="flex-1" />
+        </div>
+      </Card>
 
-      {/* Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50">
-                {["Visit Date", "Child ID", "ASHA ID", "Status", "Completed At", "Notes"].map((h) => (
-                  <th key={h} className="px-5 py-3 text-left text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{h}</th>
-                ))}
+      <Card padded={false}>
+        <Table head={["Visit date", "Baby", "Reason", "Status", "ASHA worker", "Notes"]}>
+          {loading && !data ? (
+            <SkeletonRows rows={6} cols={6} />
+          ) : filtered.length === 0 ? (
+            <tr>
+              <td colSpan={6}>
+                <EmptyState
+                  icon={CalendarCheck}
+                  title={view === "overdue" ? "No overdue visits" : "No visits in this list"}
+                  message={view === "overdue" ? "Every planned visit is on time." : undefined}
+                />
+              </td>
+            </tr>
+          ) : (
+            rows.map((f) => (
+              <tr key={f.followupId} className="border-b border-line align-top last:border-0">
+                <td className="whitespace-nowrap px-4 py-3 text-slate-800">{formatDate(f.visitDate)}</td>
+                <td className="px-4 py-3">
+                  <Link href={`/children/${f.childId}`} className="font-semibold text-brand-700 hover:underline">
+                    {f.childName ?? "Unknown baby"}
+                  </Link>
+                  <p className="text-xs text-slate-500">{[f.childCode, f.village].filter(Boolean).join(" · ") || "—"}</p>
+                </td>
+                <td className="px-4 py-3 text-slate-700">{PURPOSE_LABELS[f.purpose ?? ""] ?? "Home visit"}</td>
+                <td className="whitespace-nowrap px-4 py-3">
+                  {f.completed ? (
+                    <>
+                      <Badge tone={f.outcome === "refused" || f.outcome === "moved" ? "monitor" : "pass"}>
+                        {VISIT_OUTCOME_LABELS[f.outcome ?? "done"] ?? "Visit done"}
+                      </Badge>
+                      <p className="mt-0.5 text-xs text-slate-500">{formatDate(f.completedAt)}</p>
+                    </>
+                  ) : f.isOverdue ? (
+                    <Badge tone="refer">
+                      Overdue {f.daysOverdue} day{f.daysOverdue === 1 ? "" : "s"}
+                    </Badge>
+                  ) : (
+                    <Badge tone="brand">Planned</Badge>
+                  )}
+                </td>
+                <td className="px-4 py-3 text-slate-700">{f.ashaName ?? "—"}</td>
+                <td className="max-w-sm whitespace-pre-line px-4 py-3 text-slate-600">{f.notes ?? "—"}</td>
               </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                Array.from({ length: 6 }).map((_, i) => (
-                  <tr key={i} className="border-b border-slate-50">
-                    {Array.from({ length: 6 }).map((__, j) => <td key={j} className="px-5 py-3"><div className="h-4 rounded-lg animate-pulse bg-slate-100 w-4/5" /></td>)}
-                  </tr>
-                ))
-              ) : displayed.length === 0 ? (
-                <tr><td colSpan={6} className="px-5 py-8 text-center text-slate-500 dark:text-slate-400 font-medium">No follow-ups {showOverdue ? "overdue" : ""}</td></tr>
-              ) : displayed.map((f) => {
-                const isOverdue = !f.completed && f.visitDate && new Date(f.visitDate) < now;
-                return (
-                  <tr key={f.followupId} className={cn("border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 dark:bg-slate-800 transition-colors", isOverdue && "bg-rose-50/30")}>
-                    <td className="px-5 py-3">
-                      <div className="flex items-center gap-2">
-                        {isOverdue && <span className="w-1.5 h-1.5 rounded-full bg-rose-500 flex-shrink-0" />}
-                        <span className={cn("text-xs font-bold", isOverdue ? "text-rose-600" : "text-slate-600 dark:text-slate-300")}>{f.visitDate ? formatDate(f.visitDate) : "—"}</span>
-                      </div>
-                      {isOverdue && <p className="text-[10px] text-rose-500 mt-0.5 font-medium">Overdue · {formatRelativeDate(f.visitDate)}</p>}
-                    </td>
-                    <td className="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs font-mono font-medium">{f.childId.slice(0, 8)}…</td>
-                    <td className="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs font-mono font-medium">{f.ashaId.slice(0, 8)}…</td>
-                    <td className="px-5 py-3">
-                      {f.completed
-                        ? <span className="badge bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]">Completed</span>
-                        : isOverdue
-                          ? <span className="badge bg-rose-50 text-rose-700 border-rose-200 text-[10px]">Overdue</span>
-                          : <span className="badge bg-sky-50 dark:bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-200 dark:border-sky-500/30 text-[10px]">Pending</span>
-                      }
-                    </td>
-                    <td className="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs font-medium">{f.completedAt ? formatRelativeDate(f.completedAt) : "—"}</td>
-                    <td className="px-5 py-3 text-slate-600 dark:text-slate-300 text-xs max-w-[200px] truncate font-medium">{f.notes ?? "—"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+            ))
+          )}
+        </Table>
+        <Pagination page={page} pageSize={PAGE} total={filtered.length} onPage={setPage} />
+      </Card>
+    </>
   );
 }

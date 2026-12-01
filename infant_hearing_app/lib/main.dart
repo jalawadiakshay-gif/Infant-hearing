@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -6,18 +8,24 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
 import 'core/providers/language_provider.dart';
 import 'core/providers/app_provider.dart';
+import 'core/providers/navigation_provider.dart';
 import 'core/services/tts_service.dart';
 import 'core/services/notification_service.dart';
 import 'features/auth/providers/auth_provider.dart';
+import 'features/auth/services/device_account_store.dart';
 import 'features/baby/providers/baby_provider.dart';
 import 'features/chatbot/providers/chatbot_provider.dart';
 import 'features/chatbot/services/speech_service.dart';
 import 'features/parent/providers/parent_provider.dart';
 import 'features/questionnaire/providers/questionnaire_provider.dart';
 import 'features/asha/providers/asha_provider.dart';
+import 'features/care/providers/care_provider.dart';
 import 'features/boa/presentation/controllers/boa_controller.dart';
 import 'shared/services/local_storage_service.dart';
 import 'data/services/v2/app_firestore_service.dart';
+import 'data/services/v2/media_upload_queue.dart';
+import 'package:infant_hearing_app/features/records/services/screening_report_archive.dart';
+import 'package:infant_hearing_app/core/notifications/reminder_coordinator.dart';
 import 'app.dart';
 
 void main() async {
@@ -52,39 +60,68 @@ void main() async {
       debugPrint('Main: TTS Language set error: $e');
     }
 
+    // Voice input is set up on the first tap of the chatbot mic — that is
+    // when Android asks for the microphone, never at app launch.
     final speech = SpeechService();
-    try {
-      await speech.initialize();
-    } catch (e) {
-      debugPrint('Main: Speech initialization error: $e');
-    }
 
     // ── 2. Firebase Services (V2 Architecture) ────────────────────────────
     final appFirestoreService = AppFirestoreService();
+    // Retries screening videos/PDFs that could not upload (e.g. offline).
+    final mediaUploadQueue = MediaUploadQueue(appFirestoreService)..start();
+    // Stores the clinical PDF of every screening in Firebase for the doctor.
+    final reportArchive = ScreeningReportArchive(
+      queue: mediaUploadQueue,
+      screeningsByUser: appFirestoreService.getScreeningsByUser,
+    );
 
     // ── 3. Providers ──────────────────────────────────────────────────────
-    final authProvider = AuthProvider(firestoreService: appFirestoreService);
+    // The account last used on this phone: signing in again works offline.
+    final deviceAccounts = await DeviceAccountStore.open();
+    final authProvider = AuthProvider(
+      firestoreService: appFirestoreService,
+      deviceAccounts: deviceAccounts,
+    )..start();
     final parentProvider = ParentProvider(firestoreService: appFirestoreService);
     final babyProvider = BabyProvider(firestoreService: appFirestoreService);
 
     // ASHA provider
     final ashaProvider = AshaProvider(
       firestoreService: appFirestoreService,
+      auth: authProvider,
     );
+
+    // Follow-ups, referrals and on-device reminders (both roles).
+    final careProvider = CareProvider(firestoreService: appFirestoreService);
 
     final appProvider = AppProvider(
       authProvider: authProvider,
       parentProvider: parentProvider,
       babyProvider: babyProvider,
+      ashaProvider: ashaProvider,
+      careProvider: careProvider,
+      firestoreService: appFirestoreService,
     );
 
-    // Initialize App Data (Fetches profile/babies if logged in)
-    // Wrap in try-catch to ensure app starts even if API fails
-    try {
-      await appProvider.initializeApp();
-    } catch (e) {
-      debugPrint('Main: App initialization error: $e');
-    }
+    // Notifications: planned on the phone from the app's own data, so they
+    // work offline and keep child health data on the device.
+    ReminderCoordinator(
+      app: appProvider,
+      babies: babyProvider,
+      care: careProvider,
+      language: langProvider,
+      uploads: mediaUploadQueue,
+      firestore: appFirestoreService,
+    ).start();
+
+    // Earlier screenings without a stored report get one (background).
+    appProvider.onSessionReady = (uid) => reportArchive.backfill(
+          uid: uid,
+          childById: babyProvider.childById,
+        );
+
+    // Loads the profile + children in the background; the router shows the
+    // splash screen until it finishes (offline-safe, never blocks launch).
+    unawaited(appProvider.initializeApp());
 
     runApp(
       MultiProvider(
@@ -95,6 +132,11 @@ void main() async {
           ChangeNotifierProvider.value(value: storage),
           ChangeNotifierProvider.value(value: appProvider),
           ChangeNotifierProvider.value(value: ashaProvider),
+          ChangeNotifierProvider.value(value: careProvider),
+          ChangeNotifierProvider(create: (_) => NavigationProvider()),
+          Provider.value(value: appFirestoreService),
+          Provider.value(value: mediaUploadQueue),
+          Provider.value(value: reportArchive),
 
           ChangeNotifierProvider.value(value: authProvider),
           ChangeNotifierProvider.value(value: parentProvider),
@@ -107,10 +149,13 @@ void main() async {
             ),
           ),
           ChangeNotifierProvider(
+            // Camera/mic are opened by BoaTestScreen on entry — never at app
+            // launch (privacy + battery).
             create: (ctx) => BoaController(
               firestoreService: appFirestoreService,
+              uploadQueue: mediaUploadQueue,
               ttsService: tts,
-            )..initialize(),
+            ),
           ),
           ChangeNotifierProvider(create: (_) => ChatbotProvider()),
         ],
@@ -120,7 +165,7 @@ void main() async {
   } catch (e, stack) {
     debugPrint('FATAL ERROR in main(): $e');
     debugPrint(stack.toString());
-    
+
     // Minimal fallback app if everything fails
     runApp(MaterialApp(home: Scaffold(body: Center(child: Text('Fatal Error: $e')))));
   }

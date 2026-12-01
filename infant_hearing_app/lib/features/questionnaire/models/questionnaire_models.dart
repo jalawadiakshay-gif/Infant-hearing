@@ -1,5 +1,7 @@
 import 'package:infant_hearing_app/core/localization/app_localizations.dart';
 
+/// The questionnaire asks Yes / No only. [partial] is kept solely to read
+/// records saved by older versions (it was the "partly / sometimes" answer).
 enum AnswerValue { yes, partial, no, unanswered }
 
 extension AnswerValueExtension on AnswerValue {
@@ -77,6 +79,12 @@ class Question {
   final Map<String, String> text;
 
   final bool scored;
+
+  /// True when "Yes" is the HEALTHY answer (e.g. "Does the baby turn toward
+  /// sounds?"). For these questions "No" is the risk indicator, so scoring is
+  /// inverted: No=1, Partial=0.5, Yes=0.
+  final bool reverseScored;
+
   final int? minAgeMonths;
   final int? maxAgeMonths;
 
@@ -84,9 +92,17 @@ class Question {
     required this.id,
     required this.text,
     this.scored = true,
+    this.reverseScored = false,
     this.minAgeMonths,
     this.maxAgeMonths,
   });
+
+  /// Risk points contributed by [answer] (0 = no concern, 1 = full concern).
+  /// Unanswered always contributes 0.
+  double riskScoreFor(AnswerValue answer) {
+    if (answer == AnswerValue.unanswered) return 0.0;
+    return reverseScored ? 1.0 - answer.score : answer.score;
+  }
 
   /// Returns text for [languageCode], falls back to English.
   String localizedText(String languageCode) {
@@ -143,4 +159,60 @@ class ScoringResult {
     required this.result,
     required this.sectionScores,
   });
+}
+
+/// Reads an answer as stored in Firestore ("AnswerValue.yes" or "yes").
+AnswerValue parseStoredAnswer(String raw) {
+  final v = raw.split('.').last.trim();
+  return AnswerValue.values.firstWhere((a) => a.name == v, orElse: () => AnswerValue.unanswered);
+}
+
+/// Scores a questionnaire. The single source of the scoring rules — used when
+/// a questionnaire is completed and when its report is rebuilt from the
+/// stored answers.
+///
+/// Every question has the same weight (as the WHO / JCIH-based checklist is
+/// used by the programme doctors): an answer that shows a concern counts 1
+/// point, and the risk is the share of points out of the questions asked: up
+/// to 30% Pass, 31–60% Monitor, above 60% Refer. (Old records may contain the
+/// former "partly" answer, which still counts ½.)
+ScoringResult scoreAnswers(List<QuestionnaireSection> sections, Map<String, AnswerValue> answers) {
+  double totalScore = 0;
+  double maxScore = 0;
+  final Map<int, double> sectionScores = {};
+
+  for (final section in sections) {
+    double sectionScore = 0;
+    double sectionMax = 0;
+
+    for (final question in section.questions) {
+      if (!question.scored) continue;
+      final answer = answers[question.id] ?? AnswerValue.unanswered;
+      sectionScore += question.riskScoreFor(answer);
+      sectionMax += 1.0;
+    }
+
+    sectionScores[section.index] = sectionMax > 0 ? (sectionScore / sectionMax) * 100 : 0;
+    totalScore += sectionScore;
+    maxScore += sectionMax;
+  }
+
+  final riskPct = maxScore > 0 ? (totalScore / maxScore) * 100 : 0.0;
+
+  final RiskResult result;
+  if (riskPct <= 30) {
+    result = RiskResult.pass;
+  } else if (riskPct <= 60) {
+    result = RiskResult.monitor;
+  } else {
+    result = RiskResult.refer;
+  }
+
+  return ScoringResult(
+    totalScore: totalScore,
+    maxScore: maxScore,
+    riskPercentage: riskPct,
+    result: result,
+    sectionScores: sectionScores,
+  );
 }

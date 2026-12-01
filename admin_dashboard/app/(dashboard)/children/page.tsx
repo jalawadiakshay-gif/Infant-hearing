@@ -1,290 +1,371 @@
 "use client";
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { Search, Filter, Download, Copy, CheckCheck } from "lucide-react";
-import { cn, getResultBg, getAgeLabel, formatDate } from "@/lib/utils";
-import type { Child } from "@/lib/types";
 
-const STATUS_OPTS = ["all", "new", "pass", "refer", "monitor"];
+import Link from "next/link";
+import { Suspense, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { AlertTriangle, Baby, ChevronRight, Download, SlidersHorizontal, X } from "lucide-react";
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorNotice,
+  FilterChips,
+  PageHeader,
+  Pagination,
+  RefreshButton,
+  ResultBadge,
+  ResultLegend,
+  SearchInput,
+  Select,
+  SkeletonRows,
+  Table,
+} from "@/components/ui";
+import { RISK_LABELS } from "@/lib/analytics";
+import { nextStep, TEST_NAME } from "@/lib/labels";
+import { useApi } from "@/lib/use-api";
+import { ageLabel, cn, downloadCsv, formatDate, genderLabel, todayStamp } from "@/lib/utils";
+import type { ChildRow, ResultLevel } from "@/lib/types";
 
-export default function ChildrenPage() {
+const PAGE = 25;
+type StatusFilter = "all" | ResultLevel;
+
+const RISK_FILTERS: Record<string, string> = {
+  any: "All babies",
+  anyRisk: "Any risk factor",
+  nicu: "NICU stay",
+  preterm: "Born early (preterm)",
+  lbw: "Low birth weight",
+};
+
+export default function BabiesPage() {
+  return (
+    <Suspense>
+      <Babies />
+    </Suspense>
+  );
+}
+
+function Babies() {
   const router = useRouter();
-  const [children, setChildren] = useState<Child[]>([]);
-  const [filtered, setFiltered] = useState<Child[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("all");
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const params = useSearchParams();
+  const initialStatus = (["pass", "monitor", "refer", "new"].includes(params.get("status") ?? "")
+    ? params.get("status")
+    : "all") as StatusFilter;
 
-  useEffect(() => {
-    (async () => {
-      setLoading(true);
-      const res = await fetch("/api/children?limit=200");
-      const data = await res.json();
-      setChildren(data.children ?? []);
-      setLoading(false);
-    })();
-  }, []);
+  const { data, error, loading, reload } = useApi<{ children: ChildRow[] }>("/api/children");
+  const [search, setSearch] = useState(params.get("q") ?? "");
+  const [status, setStatus] = useState<StatusFilter>(initialStatus);
+  const [risk, setRisk] = useState("any");
+  const [district, setDistrict] = useState("all");
+  const [asha, setAsha] = useState(params.get("asha") ?? "all");
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [page, setPage] = useState(0);
 
-  useEffect(() => {
-    const q = search.toLowerCase();
-    setFiltered(
-      children.filter((c) => {
-        const matchSearch =
-          !q ||
-          c.name.toLowerCase().includes(q) ||
-          c.parentName.toLowerCase().includes(q) ||
-          c.parentPhone.includes(q) ||
-          (c.village ?? "").toLowerCase().includes(q) ||
-          (c.childCode ?? "").toLowerCase().includes(q);
-        const matchStatus = status === "all" || c.status === status;
-        return matchSearch && matchStatus;
-      })
-    );
-  }, [children, search, status]);
+  const children = useMemo(() => data?.children ?? [], [data]);
 
-  const copyToClipboard = async (text: string, id: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId(null), 2000);
-    } catch {
-      // Fallback
-    }
+  const districts = useMemo(
+    () => [...new Set(children.map((c) => c.district).filter((d): d is string => !!d))].sort(),
+    [children],
+  );
+  const ashas = useMemo(() => {
+    const m = new Map<string, string>();
+    children.forEach((c) => c.registeredByRole === "asha" && c.registeredByName && m.set(c.createdBy, c.registeredByName));
+    return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [children]);
+
+  const counts = useMemo(() => {
+    const c: Record<StatusFilter, number> = { all: children.length, pass: 0, monitor: 0, refer: 0, new: 0 };
+    children.forEach((x) => c[x.status]++);
+    return c;
+  }, [children]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return children.filter((c) => {
+      if (status !== "all" && c.status !== status) return false;
+      if (risk === "anyRisk" && c.risks.length === 0) return false;
+      if (risk === "nicu" && !c.risks.some((r) => r === "nicu" || r === "nicu5")) return false;
+      if (risk === "preterm" && !c.risks.includes("preterm")) return false;
+      if (risk === "lbw" && !c.risks.some((r) => r === "lbw" || r === "vlbw")) return false;
+      if (district !== "all" && c.district !== district) return false;
+      if (asha !== "all" && c.createdBy !== asha) return false;
+      if (!q) return true;
+      return [c.name, c.parentName, c.parentPhone, c.village, c.childCode, c.rchId, c.registeredByName]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [children, search, status, risk, district, asha]);
+
+  const pageRows = filtered.slice(page * PAGE, (page + 1) * PAGE);
+  const resetPage = <T,>(set: (v: T) => void) => (v: T) => {
+    set(v);
+    setPage(0);
   };
 
-  const exportCSV = () => {
-    const rows = [
-      ["Child Code", "Name", "DOB", "Gender", "Parent", "Phone", "Village", "Status", "Last Screening", "NICU Risk", "Registered"],
-    ];
-    filtered.forEach((c) => {
-      rows.push([
-        c.childCode ?? "—",
+  // Active extra filters, shown as removable chips so nothing is hidden by surprise.
+  const ashaName = ashas.find(([uid]) => uid === asha)?.[1];
+  const active: { label: string; clear: () => void }[] = [
+    ...(risk !== "any"
+      ? [{ label: RISK_FILTERS[risk] ?? risk, clear: () => resetPage(setRisk)("any") }]
+      : []),
+    ...(district !== "all" ? [{ label: `District: ${district}`, clear: () => resetPage(setDistrict)("all") }] : []),
+    ...(asha !== "all" ? [{ label: `ASHA worker: ${ashaName ?? "selected"}`, clear: () => resetPage(setAsha)("all") }] : []),
+  ];
+
+  const exportCsv = () =>
+    downloadCsv(
+      `Baalshravya_babies_${todayStamp()}.csv`,
+      ["Child ID", "RCH / MCP no.", "Name", "Date of birth", "Sex", "Parent / guardian", "Phone", "Village", "District",
+        "Registered by", "Risk factors", "Latest result", "Last screening", "Last screening type", "Next step", "Next visit", "Registered on"],
+      filtered.map((c) => [
+        c.childCode,
+        c.rchId,
         c.name,
-        c.dob ? new Date(c.dob).toLocaleDateString("en-IN") : "",
-        c.gender,
+        formatDate(c.dob),
+        genderLabel(c.gender),
         c.parentName,
         c.parentPhone,
-        c.village ?? "",
-        c.status ?? "new",
-        c.lastScreening?.result ?? "—",
-        c.risk?.nicu ? "Yes" : "No",
-        c.createdAt ? new Date(c.createdAt).toLocaleDateString("en-IN") : "",
-      ]);
-    });
-    const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
-    const dataUri = "data:text/csv;charset=utf-8," + encodeURIComponent(csv);
-    const a = document.createElement("a");
-    a.setAttribute("href", dataUri);
-    a.setAttribute("download", "Baalshravya_Children_Registry.csv");
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
+        c.village,
+        c.district,
+        c.registeredByName,
+        c.risks.map((r) => RISK_LABELS[r]).join("; "),
+        c.status === "new" ? "Not screened" : c.status,
+        formatDate(c.lastScreening?.date),
+        c.lastScreening ? TEST_NAME[c.lastScreening.type] : "",
+        nextStep(c).text,
+        formatDate(c.nextVisit),
+        formatDate(c.createdAt),
+      ]),
+    );
 
   return (
-    <div className="p-6 space-y-5">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Children Registry</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            {filtered.length} of {children.length} infants
-          </p>
-        </div>
-        <button
-          onClick={exportCSV}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium glass border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 hover:border-sky-200 dark:hover:border-sky-800 transition-all"
-        >
-          <Download className="w-4 h-4" /> Export CSV
-        </button>
-      </div>
+    <>
+      <PageHeader
+        title="Babies"
+        subtitle={
+          data
+            ? `${filtered.length.toLocaleString("en-IN")} of ${children.length.toLocaleString("en-IN")} babies. Click a baby to see their screening reports.`
+            : "Every baby registered in the programme. Click a baby to see their screening reports."
+        }
+        actions={
+          <>
+            <RefreshButton onClick={reload} loading={loading} />
+            <Button icon={Download} onClick={exportCsv} disabled={!data || filtered.length === 0}>
+              Download list (CSV)
+            </Button>
+          </>
+        }
+      />
 
-      {/* Filters */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="flex-1 relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500" />
-          <input
+      {error && (
+        <div className="mb-4">
+          <ErrorNotice message={error} onRetry={reload} />
+        </div>
+      )}
+
+      <Card className="mb-4">
+        <div className="space-y-3">
+          <SearchInput
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by name, parent, phone, village, or Child Code…"
-            className="w-full pl-9 pr-4 py-2.5 rounded-xl text-sm glass border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-sky-400 dark:focus:border-sky-500 focus:ring-4 focus:ring-sky-50 dark:focus:ring-sky-900/20 transition-all"
+            onChange={resetPage(setSearch)}
+            placeholder="Search by baby or parent name, phone, village, child ID or RCH number"
           />
-        </div>
-        <div className="flex items-center gap-2">
-          <Filter className="w-4 h-4 text-slate-400 dark:text-slate-500" />
-          {STATUS_OPTS.map((s) => (
-            <button
-              key={s}
-              onClick={() => setStatus(s)}
-              className={cn(
-                "px-3 py-2 rounded-xl text-xs font-medium capitalize transition-all",
-                status === s
-                  ? "bg-sky-50 dark:bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-200 dark:border-sky-500/30"
-                  : "glass border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800"
-              )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <FilterChips<StatusFilter>
+              value={status}
+              onChange={resetPage(setStatus)}
+              options={[
+                { value: "all", label: "All", count: counts.all },
+                { value: "refer", label: "Refer", count: counts.refer },
+                { value: "monitor", label: "Monitor", count: counts.monitor },
+                { value: "new", label: "Not screened", count: counts.new },
+                { value: "pass", label: "Pass", count: counts.pass },
+              ]}
+            />
+            <Button
+              variant="ghost"
+              icon={SlidersHorizontal}
+              onClick={() => setMoreOpen((v) => !v)}
+              aria-expanded={moreOpen}
             >
-              {s}
-            </button>
-          ))}
+              {moreOpen ? "Hide filters" : "More filters"}
+            </Button>
+          </div>
+          {moreOpen && (
+            <div className="flex flex-wrap gap-2 border-t border-line pt-3">
+              <Select
+                label="Risk factor"
+                value={risk}
+                onChange={resetPage(setRisk)}
+                options={Object.entries(RISK_FILTERS).map(([value, label]) => ({ value, label }))}
+              />
+              <Select
+                label="District"
+                value={district}
+                onChange={resetPage(setDistrict)}
+                options={[{ value: "all", label: "All districts" }, ...districts.map((d) => ({ value: d, label: d }))]}
+              />
+              <Select
+                label="ASHA worker"
+                value={asha}
+                onChange={resetPage(setAsha)}
+                options={[{ value: "all", label: "All ASHA workers" }, ...ashas.map(([uid, name]) => ({ value: uid, label: name }))]}
+              />
+            </div>
+          )}
+          {active.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-slate-500">Filtered by:</span>
+              {active.map((f) => (
+                <button
+                  key={f.label}
+                  type="button"
+                  onClick={f.clear}
+                  className="inline-flex items-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 font-medium text-brand-800 hover:bg-brand-100"
+                >
+                  {f.label} <X className="h-3.5 w-3.5" aria-label="Remove filter" />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-      </div>
+      </Card>
 
-      {/* Table */}
-      <div className="glass rounded-2xl overflow-hidden shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50">
-                {[
-                  "Child Code",
-                  "Child Name",
-                  "Age",
-                  "Parent",
-                  "Village",
-                  "Risk",
-                  "Status",
-                  "Last Screening",
-                  "Registered",
-                ].map((h) => (
-                  <th
-                    key={h}
-                    className="px-5 py-3 text-left text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider"
-                  >
-                    {h}
-                  </th>
-                ))}
+      <ResultLegend className="mb-4" />
+
+      <Card padded={false}>
+        {/* Phones: one card per baby, with the result and next step visible */}
+        <div className="md:hidden">
+          {loading && !data ? (
+            <MobileSkeleton />
+          ) : filtered.length === 0 ? (
+            <EmptyState
+              icon={Baby}
+              title={children.length === 0 ? "No babies registered yet" : "No babies match"}
+              message={children.length === 0 ? "Babies registered in the mobile app appear here." : "Try another search or remove a filter."}
+            />
+          ) : (
+            <ul className="divide-y divide-line">
+              {pageRows.map((c) => {
+                const step = nextStep(c);
+                return (
+                  <li key={c.childId}>
+                    <Link href={`/children/${c.childId}`} className="block px-4 py-3.5 hover:bg-brand-50/40">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-brand-700">{c.name}</p>
+                          <p className="font-mono text-xs text-slate-500">{c.childCode ?? "No child ID"}</p>
+                        </div>
+                        <ResultBadge result={c.status} />
+                      </div>
+                      <p className="mt-1.5 text-sm text-slate-700">
+                        {ageLabel(c.dob)} · {genderLabel(c.gender)}
+                        {c.village ? ` · ${c.village}` : ""}
+                      </p>
+                      <p className="text-sm text-slate-600">
+                        {c.parentName || "—"}
+                        {c.parentPhone ? ` · ${c.parentPhone}` : ""}
+                      </p>
+                      {c.risks.length > 0 && (
+                        <p className="mt-0.5 text-xs font-medium text-amber-800">Risk: {c.risks.map((r) => RISK_LABELS[r]).join(", ")}</p>
+                      )}
+                      <p className={cn("mt-1 text-sm", step.urgent ? "font-semibold text-rose-700" : "text-slate-700")}>
+                        Next step: {step.text}
+                      </p>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        <div className="hidden md:block">
+          <Table head={["Baby", "Age", "Parent", "Village", "Latest result", "Next step", ""]}>
+            {loading && !data ? (
+              <SkeletonRows rows={8} cols={7} />
+            ) : filtered.length === 0 ? (
+              <tr>
+                <td colSpan={7}>
+                  <EmptyState
+                    icon={Baby}
+                    title={children.length === 0 ? "No babies registered yet" : "No babies match"}
+                    message={children.length === 0 ? "Babies registered in the mobile app appear here." : "Try another search or remove a filter."}
+                  />
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                Array.from({ length: 8 }).map((_, i) => (
-                  <tr key={i} className="border-b border-slate-50 dark:border-slate-800">
-                    {Array.from({ length: 9 }).map((__, j) => (
-                      <td key={j} className="px-5 py-3">
-                        <div className="h-4 rounded-lg animate-pulse bg-slate-100 dark:bg-slate-800 w-4/5" />
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={9}
-                    className="px-5 py-8 text-center text-slate-500 dark:text-slate-400"
-                  >
-                    No children found
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((c) => (
+            ) : (
+              pageRows.map((c) => {
+                const step = nextStep(c);
+                return (
                   <tr
                     key={c.childId}
-                    className="border-b border-slate-100 dark:border-slate-800 table-row-hover cursor-pointer"
                     onClick={() => router.push(`/children/${c.childId}`)}
+                    className="cursor-pointer border-b border-line align-top last:border-0 hover:bg-brand-50/40"
                   >
-                    {/* Child Code */}
-                    <td className="px-5 py-3">
-                      {c.childCode ? (
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-xs text-sky-700 dark:text-sky-400 bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/20 px-2 py-0.5 rounded-md tracking-wide">
-                            {c.childCode}
-                          </span>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              copyToClipboard(c.childCode!, c.childId);
-                            }}
-                            className="text-slate-400 hover:text-sky-600 dark:hover:text-sky-400 transition-colors"
-                            title="Copy Child Code"
-                          >
-                            {copiedId === c.childId ? (
-                              <CheckCheck className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="text-slate-400 text-xs italic">No code</span>
-                      )}
-                    </td>
-
-                    {/* Child Name */}
-                    <td className="px-5 py-3">
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold text-sky-700 dark:text-sky-400 bg-sky-100 dark:bg-sky-500/20"
-                        >
-                          {c.name.charAt(0).toUpperCase()}
-                        </div>
-                        <span className="font-semibold text-slate-700 dark:text-slate-200">{c.name}</span>
-                      </div>
-                    </td>
-
-                    <td className="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs font-medium">
-                      {c.dob ? getAgeLabel(c.dob) : "—"}
-                    </td>
-
-                    <td className="px-5 py-3">
-                      <p className="text-slate-700 dark:text-slate-200 font-medium">{c.parentName}</p>
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400">{c.parentPhone}</p>
-                    </td>
-
-                    <td className="px-5 py-3 text-slate-600 dark:text-slate-300 text-xs font-medium">
-                      {c.village ?? "—"}
-                    </td>
-
-                    <td className="px-5 py-3">
-                      {c.risk?.nicu ? (
-                        <span className="badge bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-200 dark:border-rose-500/20 text-[10px]">
-                          NICU
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 text-xs">—</span>
-                      )}
-                    </td>
-
-                    <td className="px-5 py-3">
-                      <span
-                        className={cn(
-                          "badge text-[10px] capitalize",
-                          getResultBg(c.status ?? "new")
-                        )}
+                    <td className="px-4 py-3">
+                      <Link
+                        href={`/children/${c.childId}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="font-semibold text-brand-700 hover:underline"
                       >
-                        {c.status ?? "new"}
-                      </span>
-                    </td>
-
-                    <td className="px-5 py-3">
-                      {c.lastScreening ? (
-                        <div>
-                          <span
-                            className={cn(
-                              "badge text-[10px] capitalize",
-                              getResultBg(c.lastScreening.result)
-                            )}
-                          >
-                            {c.lastScreening.result}
-                          </span>
-                          <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
-                            {c.lastScreening.type === "boa" ? "BOA" : "Questionnaire"}
-                          </p>
-                        </div>
-                      ) : (
-                        <span className="text-slate-400 dark:text-slate-500 text-xs">Not screened</span>
+                        {c.name}
+                      </Link>
+                      <p className="font-mono text-xs text-slate-500">{c.childCode ?? "No child ID"}</p>
+                      {c.risks.length > 0 && (
+                        <p className="mt-0.5 flex items-center gap-1 text-xs font-medium text-amber-800">
+                          <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+                          {c.risks.map((r) => RISK_LABELS[r]).join(", ")}
+                        </p>
                       )}
                     </td>
-
-                    <td className="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs font-medium">
-                      {c.createdAt ? formatDate(c.createdAt) : "—"}
+                    <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                      {ageLabel(c.dob)}
+                      <p className="text-xs text-slate-500">{genderLabel(c.gender)}</p>
+                    </td>
+                    <td className="px-4 py-3">
+                      <p className="text-slate-800">{c.parentName || "—"}</p>
+                      <p className="text-xs text-slate-500">{c.parentPhone || "—"}</p>
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {c.village ?? "—"}
+                      {c.district && <p className="text-xs text-slate-500">{c.district}</p>}
+                    </td>
+                    <td className="px-4 py-3">
+                      <ResultBadge result={c.status} />
+                      {c.lastScreening && (
+                        <p className="mt-1 whitespace-nowrap text-xs text-slate-500">
+                          {TEST_NAME[c.lastScreening.type]} · {formatDate(c.lastScreening.date)}
+                        </p>
+                      )}
+                    </td>
+                    <td className={cn("px-4 py-3 text-sm", step.urgent ? "font-semibold text-rose-700" : "text-slate-700")}>
+                      {step.text}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <ChevronRight className="inline h-5 w-5 text-slate-400" aria-hidden />
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                );
+              })
+            )}
+          </Table>
         </div>
-      </div>
+        <Pagination page={page} pageSize={PAGE} total={filtered.length} onPage={setPage} />
+      </Card>
+    </>
+  );
+}
+
+function MobileSkeleton() {
+  return (
+    <div className="divide-y divide-line">
+      {Array.from({ length: 5 }).map((_, i) => (
+        <div key={i} className="space-y-2 px-4 py-4">
+          <div className="h-4 w-1/2 animate-pulse rounded bg-slate-100" />
+          <div className="h-3 w-3/4 animate-pulse rounded bg-slate-100" />
+        </div>
+      ))}
     </div>
   );
 }

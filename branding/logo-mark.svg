@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Baalshravya</title>
+  <defs>
+    <linearGradient id="bs-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B63B6"/>
+      <stop offset="1" stop-color="#0E7C86"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bs-bg)"/>
+  <defs>
+    <mask id="bs-baby" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="#fff"/>
+      <circle cx="300" cy="204" r="31" fill="#000"/>
+      <path fill="#000" d="M308 244 C 338 246, 350 276, 342 302 C 334 328, 304 340, 280 330 C 264 323, 260 306, 270 296 C 280 286, 298 292, 308 286 C 320 278, 312 260, 308 244 Z"/>
+    </mask>
+  </defs>
+  <path mask="url(#bs-baby)" fill="#fff" d="M192 224 C 192 152, 246 106, 302 106 C 364 106, 412 154, 412 222 C 412 284, 366 306, 358 352 C 352 390, 324 414, 290 414 C 258 414, 236 394, 232 370 C 229 350, 242 338, 240 318 C 238 296, 218 286, 210 272 C 200 258, 192 244, 192 224 Z"/>
+  <path d="M152 200 A 90 90 0 0 0 152 316" fill="none" stroke="#BFE9EC" stroke-width="24" stroke-linecap="round"/>
+  <path d="M106 166 A 150 150 0 0 0 106 350" fill="none" stroke="#BFE9EC" stroke-width="24" stroke-linecap="round" opacity="0.8"/>
+</svg>

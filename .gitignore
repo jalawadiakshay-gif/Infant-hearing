@@ -1,16 +1,39 @@
-# ============================================================
-# SENSITIVE / SECRETS — NEVER PUSH
-# ============================================================
+# ============================================================================
+# Baalshravya — files that must NEVER be pushed to GitHub
+#
+# The sub-projects add their own rules on top of this file:
+#   infant_hearing_app/.gitignore          (Flutter)
+#   infant_hearing_app/android/.gitignore  (Gradle, signing keys)
+#   infant_hearing_app/ios/.gitignore      (Xcode)
+#   admin_dashboard/.gitignore             (Next.js, Vercel)
+# ============================================================================
+
+# ── Secrets and credentials ─────────────────────────────────────────────────
+# A Firebase Admin service-account key gives full access to all data.
 serviceAccountKey.json
 *serviceAccount*.json
-*.env
+*-firebase-adminsdk-*.json
+# Environment files hold passwords and keys. Templates ending in .example
+# (placeholders and public web config only) may be committed.
+.env
 .env.*
-google-services.json
+*.env
+!.env.example
+!.env*.example
+# App-store signing keys and certificates
+*.jks
+*.keystore
+key.properties
+*.p12
+*.p8
+*.mobileprovision
+# iOS Firebase config (iOS is not set up yet).
+# NOTE: infant_hearing_app/android/app/google-services.json IS tracked on
+# purpose: it only holds public client IDs (the same values as
+# lib/firebase_options.dart) and test/google_sign_in_config_test.dart reads it.
 GoogleService-Info.plist
 
-# ============================================================
-# BUILD ARTIFACTS & BINARIES
-# ============================================================
+# ── Build outputs and installers ────────────────────────────────────────────
 *.apk
 *.aab
 *.ipa
@@ -18,39 +41,67 @@ GoogleService-Info.plist
 *.dll
 *.so
 *.dylib
+build/
+coverage/
 
-# ============================================================
-# DATABASE / LOCAL DATA EXPORTS
-# ============================================================
+# ── Dependencies (reinstalled with flutter pub get / npm install) ───────────
+node_modules/
+
+# ── Flutter / Dart generated files ──────────────────────────────────────────
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.artifacts/
+.pub-cache/
+.pub/
+doc/api/
+
+# ── Python tools (branding/build.py, infant_hearing_app/tool/*.py) ──────────
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# ── Firebase CLI and emulator local files ───────────────────────────────────
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+firestore-debug.log
+storage-debug.log
+database-debug.log
+pubsub-debug.log
+ui-debug.log
+
+# ── Deployment tool links (created on this PC by `vercel link`) ─────────────
+.vercel/
+
+# ── Project report (Word/PDF/figures: large generated files; keep the report
+#    off the public web until it has been submitted and checked) ────────────
+report/
+
+# ── Test recordings and session videos ──────────────────────────────────────
+*.mp4
+*.mov
+*.avi
+
+# ── Local databases and data exports ────────────────────────────────────────
 *.sqlite
 *.sqlite3
 *.db
 
-# ============================================================
-# FLUTTER / DART GENERATED FILES
-# ============================================================
-infant_hearing_app/.dart_tool/
-infant_hearing_app/build/
-infant_hearing_app/.flutter-plugins
-infant_hearing_app/.flutter-plugins-dependencies
-infant_hearing_app/.artifacts/
-infant_hearing_app/.pub-cache/
-infant_hearing_app/.pub/
-infant_hearing_app/doc/api/
+# ── Logs ────────────────────────────────────────────────────────────────────
+*.log
 
-# ============================================================
-# IDE / EDITOR SETTINGS
-# ============================================================
+# ── IDE, editor and AI-assistant local settings ─────────────────────────────
 .idea/
 .cursor/
 .vscode/
 *.iml
 *.ipr
 *.iws
+.claude/settings.local.json
 
-# ============================================================
-# OS GENERATED FILES
-# ============================================================
+# ── Operating-system files ──────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
 desktop.ini

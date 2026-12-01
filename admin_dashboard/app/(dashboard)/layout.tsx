@@ -2,13 +2,10 @@ import Sidebar from "@/components/sidebar";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen">
+    <div className="min-h-screen bg-canvas">
       <Sidebar />
-      <main
-        className="flex-1 overflow-auto bg-slate-50 dark:bg-slate-950 transition-colors duration-200"
-        style={{ marginLeft: "var(--sidebar-width, 260px)" }}
-      >
-        {children}
+      <main className="lg:pl-64">
+        <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">{children}</div>
       </main>
     </div>
   );

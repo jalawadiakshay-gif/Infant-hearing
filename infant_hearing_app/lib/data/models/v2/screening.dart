@@ -7,8 +7,23 @@ class BoaTrialData {
   final String response; // 'y', 'n', 'u'
   final bool isCatch;
   final double aiConf;
-  final String aiType; // 'head', 'eye', 'moro', 'freeze', 'body', 'none'
+  final String aiType; // BoaResponseType name: startle, bodyMovement, stilling, eyeOpening, none
   final int latencyMs;
+
+  // ── Motion-engine fields (motion-v1). All optional for older records. ────
+  final String? aiVerdict;        // 'y' response, 'n' no response, 'u' inconclusive
+  final double? peakZ;            // peak motion in robust SDs above baseline
+  final double? artifactFraction; // share of window frames rejected
+  final int? videoOffsetMs;       // stimulus onset inside the session video
+  final double? noiseDb;          // estimated ambient dB SPL at onset
+  final List<double>? trace;      // z-scores, 200 ms bins from -3 s (to the end of the window)
+
+  /// Sound played: 't' warble tone, 'v' voice "ba ba ba". Older records: 't'.
+  final String stimulus;
+
+  /// Who decided [response]: 'o' the person watching, 'a' automatically from
+  /// the camera (nobody changed it). Older records: 'o'.
+  final String decidedBy;
 
   const BoaTrialData({
     required this.dbLevel,
@@ -18,7 +33,18 @@ class BoaTrialData {
     required this.aiConf,
     required this.aiType,
     required this.latencyMs,
+    this.aiVerdict,
+    this.peakZ,
+    this.artifactFraction,
+    this.videoOffsetMs,
+    this.noiseDb,
+    this.trace,
+    this.stimulus = 't',
+    this.decidedBy = 'o',
   });
+
+  bool get isVoice => stimulus == 'v';
+  bool get isAutomatic => decidedBy == 'a';
 
   factory BoaTrialData.fromMap(Map<String, dynamic> data) {
     return BoaTrialData(
@@ -28,7 +54,15 @@ class BoaTrialData {
       isCatch: data['c'] ?? false,
       aiConf: (data['ai'] as num?)?.toDouble() ?? 0.0,
       aiType: data['det'] ?? 'none',
-      latencyMs: data['ms'] ?? 0,
+      latencyMs: (data['ms'] as num?)?.toInt() ?? 0,
+      aiVerdict: data['aiv'] as String?,
+      peakZ: (data['z'] as num?)?.toDouble(),
+      artifactFraction: (data['af'] as num?)?.toDouble(),
+      videoOffsetMs: (data['vt'] as num?)?.toInt(),
+      noiseDb: (data['nz'] as num?)?.toDouble(),
+      trace: (data['tr'] as List<dynamic>?)?.map((e) => (e as num).toDouble()).toList(),
+      stimulus: data['st'] as String? ?? 't',
+      decidedBy: data['by'] as String? ?? 'o',
     );
   }
 
@@ -41,6 +75,14 @@ class BoaTrialData {
       'ai': aiConf,
       'det': aiType,
       'ms': latencyMs,
+      if (aiVerdict != null) 'aiv': aiVerdict,
+      if (peakZ != null) 'z': peakZ,
+      if (artifactFraction != null) 'af': artifactFraction,
+      if (videoOffsetMs != null) 'vt': videoOffsetMs,
+      if (noiseDb != null) 'nz': noiseDb,
+      if (trace != null && trace!.isNotEmpty) 'tr': trace,
+      'st': stimulus,
+      'by': decidedBy,
     };
   }
 }
@@ -69,6 +111,11 @@ class Screening {
   final String? boaOutcome;
   final double? boaNoiseDb;
   final List<BoaTrialData>? boaTrials;
+  final int? boaVideoDurationMs;
+  final double? boaAiAgreement; // observer–AI agreement (0–1)
+  final String? boaAiModel;     // e.g. 'motion-v1'
+  final double? boaReliability; // session reliability index (0–1)
+  final bool? boaVideoConsent;  // guardian consented to the session video
 
   const Screening({
     required this.screeningId,
@@ -89,14 +136,19 @@ class Screening {
     this.boaOutcome,
     this.boaNoiseDb,
     this.boaTrials,
+    this.boaVideoDurationMs,
+    this.boaAiAgreement,
+    this.boaAiModel,
+    this.boaReliability,
+    this.boaVideoConsent,
   });
 
   factory Screening.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>;
-    
+
     // Parse questionnaire map
     final qMap = data['q'] as Map<String, dynamic>?;
-    
+
     // Parse BOA map
     final bMap = data['b'] as Map<String, dynamic>?;
     final trialsData = bMap?['trials'] as List<dynamic>?;
@@ -116,17 +168,22 @@ class Screening {
       videoUrl: data['videoUrl'],
       pdfUrl: data['pdfUrl'],
       createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
-      
-      qAnswers: qMap != null 
-          ? Map<String, String>.from(qMap['answers'] as Map) 
+
+      qAnswers: qMap != null
+          ? Map<String, String>.from(qMap['answers'] as Map)
           : null,
       qScore: qMap?['score'],
       qRiskPct: (qMap?['pct'] as num?)?.toDouble(),
       qAgeMonths: qMap?['age'],
-      
+
       boaOutcome: bMap?['outcome'],
       boaNoiseDb: (bMap?['noise'] as num?)?.toDouble(),
       boaTrials: parsedTrials,
+      boaVideoDurationMs: (bMap?['videoMs'] as num?)?.toInt(),
+      boaAiAgreement: (bMap?['aiAgree'] as num?)?.toDouble(),
+      boaAiModel: bMap?['aiModel'] as String?,
+      boaReliability: (bMap?['rel'] as num?)?.toDouble(),
+      boaVideoConsent: bMap?['consent'] as bool?,
     );
   }
 
@@ -151,10 +208,14 @@ class Screening {
         if (boaOutcome != null) 'outcome': boaOutcome,
         if (boaNoiseDb != null) 'noise': boaNoiseDb,
         if (boaTrials != null) 'trials': boaTrials!.map((t) => t.toMap()).toList(),
+        if (boaVideoDurationMs != null) 'videoMs': boaVideoDurationMs,
+        if (boaAiAgreement != null) 'aiAgree': boaAiAgreement,
+        if (boaAiModel != null) 'aiModel': boaAiModel,
+        if (boaReliability != null) 'rel': boaReliability,
+        if (boaVideoConsent != null) 'consent': boaVideoConsent,
       },
-      'createdAt': createdAt != null
-          ? Timestamp.fromDate(createdAt!)
-          : FieldValue.serverTimestamp(),
+      // Device time, so a record made offline has its date at once.
+      'createdAt': Timestamp.fromDate(createdAt ?? DateTime.now()),
     };
   }
 

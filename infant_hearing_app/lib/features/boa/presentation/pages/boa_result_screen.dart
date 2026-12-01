@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
@@ -11,11 +12,13 @@ import 'package:infant_hearing_app/features/parent/providers/parent_provider.dar
 import 'package:infant_hearing_app/shared/widgets/app_button.dart';
 import 'package:infant_hearing_app/shared/widgets/app_card.dart';
 import '../../domain/boa_models.dart';
+import '../boa_texts.dart';
 import '../controllers/boa_controller.dart';
-import '../controllers/boa_checklist_controller.dart';
 import '../../services/boa_report_service.dart';
 import 'package:infant_hearing_app/shared/widgets/report_type_dialog.dart';
 import 'package:infant_hearing_app/features/auth/providers/auth_provider.dart';
+import 'package:infant_hearing_app/features/asha/providers/asha_provider.dart';
+import 'package:infant_hearing_app/features/records/services/screening_report_archive.dart';
 
 class BoaResultScreen extends StatelessWidget {
   const BoaResultScreen({super.key});
@@ -26,7 +29,7 @@ class BoaResultScreen extends StatelessWidget {
     final state = controller.state;
     final outcome = state.outcome;
     final l10n = AppLocalizations.of(context);
-    
+
     final baby = context.read<BabyProvider>().baby;
     final parent = context.read<ParentProvider>().parent;
 
@@ -47,7 +50,6 @@ class BoaResultScreen extends StatelessWidget {
           icon: const Icon(Icons.arrow_back),
           onPressed: () {
             controller.reset();
-            context.read<BoaChecklistController>().reset();
             context.go(RouteConstants.mainLayout);
           },
         ),
@@ -73,38 +75,61 @@ class BoaResultScreen extends StatelessWidget {
               ),
               const SizedBox(height: AppSpacing.xl),
 
-              const _SectionLabel('INFANT DETAILS'),
+              _SectionLabel(l10n.tr('brInfant').toUpperCase()),
               const SizedBox(height: AppSpacing.s),
               AppCard(
                 child: Column(
                   children: [
-                    _InfoRow(label: 'Name', value: baby?.name ?? 'Unknown'),
-                    _InfoRow(label: 'Age', value: baby?.ageMonths != null ? '${baby!.ageMonths} months' : 'N/A'),
-                    _InfoRow(label: 'Parent', value: parent?.name ?? 'N/A'),
+                    _InfoRow(label: l10n.tr('brName'), value: baby?.name ?? l10n.tr('brUnknown')),
+                    _InfoRow(
+                      label: l10n.tr('brAge'),
+                      value: baby != null ? l10n.tr('ageMonthsN', {'n': baby.ageMonths}) : '—',
+                    ),
+                    _InfoRow(label: l10n.tr('brParent'), value: parent?.name ?? '—'),
                   ],
                 ),
               ),
               const SizedBox(height: AppSpacing.xl),
 
-              const _SectionLabel('RELIABILITY & DATA QUALITY'),
+              _SectionLabel(l10n.tr('brQuality').toUpperCase()),
               const SizedBox(height: AppSpacing.s),
               AppCard(
                 child: Column(
                   children: [
                     _ReliabilityRow(
-                      label: 'Session Reliability',
+                      label: l10n.tr('brReliability'),
                       value: '${(state.testReliability * 100).toStringAsFixed(0)}%',
                       color: state.testReliability > 0.8 ? AppColors.success : AppColors.warning,
                     ),
                     const Divider(),
-                    _InfoRow(label: 'Avg Noise Floor', value: '${state.trials.isEmpty ? "N/A" : (state.trials.map((t) => t.noiseDb).reduce((a, b) => a + b) / state.trials.length).toStringAsFixed(1)} dB'),
-                    _InfoRow(label: 'Catch Trials Passed', value: '${state.trials.where((t) => t.isCatchTrial && t.response == BoaResponse.noResponse).length} / ${state.trials.where((t) => t.isCatchTrial).length}'),
+                    _InfoRow(label: l10n.tr('brNoise'), value: _avgNoise(state.trials, l10n)),
+                    _InfoRow(
+                      label: l10n.tr('brCatch'),
+                      value: state.catchTrialCount == 0
+                          ? l10n.tr('brCatchNone')
+                          : l10n.tr('brCatchCorrect', {
+                              'ok': state.catchTrialCount - state.falsePositiveCount,
+                              'n': state.catchTrialCount,
+                            }),
+                    ),
+                    _InfoRow(
+                      label: l10n.tr('brAgreement'),
+                      value: state.aiAgreement == null
+                          ? l10n.tr('brNotAvailable')
+                          : '${(state.aiAgreement! * 100).round()}%',
+                    ),
+                    _InfoRow(
+                      label: l10n.tr('brVideo'),
+                      value: state.localVideoPath != null
+                          ? l10n.tr('brVideoSaved', {'t': _fmtDuration(state.videoDurationMs ?? 0)})
+                          : l10n.tr(state.videoError != null ? 'brNotAvailable' : 'brNotRecorded'),
+                    ),
                   ],
                 ),
               ),
               const SizedBox(height: AppSpacing.xl),
 
-              const _SectionLabel('TRIAL SUMMARY'),
+              _SectionLabel(l10n.tr('brTrials').toUpperCase()),
               const SizedBox(height: AppSpacing.s),
               AppCard(
                 padding: EdgeInsets.zero,
@@ -112,12 +137,18 @@ class BoaResultScreen extends StatelessWidget {
                   children: [
                     _TrialsTable(trials: state.trials),
                     if (state.trials.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.all(AppSpacing.l),
-                        child: Text('No trials recorded.'),
+                      Padding(
+                        padding: const EdgeInsets.all(AppSpacing.l),
+                        child: Text(l10n.tr('brNoTrials')),
                       ),
                   ],
                 ),
+              ),
+              const SizedBox(height: AppSpacing.xl),
+
+              Text(
+                l10n.tr('brAiNote'),
+                style: AppTextStyles.caption.copyWith(color: AppColors.textSecondary, fontStyle: FontStyle.italic),
               ),
               const SizedBox(height: AppSpacing.xl),
 
@@ -125,7 +156,7 @@ class BoaResultScreen extends StatelessWidget {
               const SizedBox(height: AppSpacing.s),
               AppCard(
                 child: Text(
-                  outcome.recommendation,
+                  l10n.outcomeRecommendation(outcome),
                   style: AppTextStyles.bodyLarge.copyWith(fontWeight: FontWeight.bold, color: resultColor),
                 ),
               ),
@@ -133,7 +164,7 @@ class BoaResultScreen extends StatelessWidget {
               AppCard(
                 color: AppColors.surface,
                 child: Text(
-                  outcome.explanation,
+                  l10n.outcomeExplanation(outcome),
                   style: AppTextStyles.bodyMedium,
                 ),
               ),
@@ -158,51 +189,52 @@ class BoaResultScreen extends StatelessWidget {
                         children: [
                           const CircularProgressIndicator(),
                           const SizedBox(width: AppSpacing.m),
-                          Expanded(child: Text('Uploading video & PDF to database...', style: AppTextStyles.bodyMedium)),
+                          Expanded(child: Text(l10n.tr('btSaving'), style: AppTextStyles.bodyMedium)),
                         ],
                       ),
                     ),
                   );
 
+                  BoaSubmitResult saveResult;
                   try {
-                    final reportService = BoaReportService();
-                    final ageStr = baby?.ageMonths != null ? '${baby!.ageMonths} months' : 'N/A';
-                    
-                    final pdfBytes = await reportService.generateReportBytes(
-                      reportType: BoaReportType.clinical,
-                      babyName: baby?.name ?? 'Unknown',
-                      age: ageStr,
-                      screeningId: 'BOA-${DateTime.now().millisecondsSinceEpoch}',
-                      outcome: controller.state.outcome!,
-                      trials: controller.state.trials,
-                      l10n: l10n,
+                    final auth = context.read<AuthProvider>();
+                    final archive = context.read<ScreeningReportArchive>();
+                    saveResult = await controller.submitResult(
+                      childId: baby?.childId ?? '',
+                      // The signed-in user (parent or ASHA worker). Without it the
+                      // follow-up / referral would not be created and the ASHA's
+                      // statistics would miss this test.
+                      conductedBy: FirebaseAuth.instance.currentUser?.uid ??
+                          auth.currentUserProfile?.uid ??
+                          '',
+                      // The clinical PDF stored for the doctor, built from the saved record.
+                      buildReport: (screening) => archive.buildPdf(screening, child: baby),
                     );
-
-                    if (context.mounted) {
-                      final auth = context.read<AuthProvider>();
-                      await controller.submitResult(
-                        childId: baby?.childId ?? '',
-                        conductedBy: auth.currentUserProfile?.uid ?? '',
-                        pdfBytes: pdfBytes,
-                      );
-                    }
                   } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Error saving results: $e')),
-                      );
-                    }
-                  } finally {
-                    if (context.mounted) {
-                      Navigator.of(context).pop(); // dismiss dialog
-                      context.go(RouteConstants.mainLayout);
-                    }
+                    debugPrint('[BoaResult] save failed: $e');
+                    saveResult = const BoaSubmitResult(saved: false, error: 'btSaveFailed');
+                  }
+                  if (!context.mounted) return;
+                  Navigator.of(context).pop(); // dismiss progress dialog
+                  final r = saveResult;
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    backgroundColor: r.saved
+                        ? (r.warning != null ? const Color(0xFFB45309) : AppColors.success)
+                        : AppColors.error,
+                    content: Text(l10n.tr(r.saved
+                        ? (r.warning ?? r.info ?? 'btSaved')
+                        : (r.error ?? 'btNotSaved'))),
+                    duration: const Duration(seconds: 5),
+                  ));
+                  if (r.saved) {
+                    await controller.reset();
+                    if (context.mounted) context.go(RouteConstants.mainLayout);
                   }
                 },
               ),
               const SizedBox(height: AppSpacing.m),
               AppSecondaryButton(
-                label: 'Download PDF Report',
+                label: l10n.downloadReport,
                 icon: Icons.picture_as_pdf_outlined,
                 onPressed: () => _generatePDF(context, controller, baby, parent),
               ),
@@ -212,7 +244,6 @@ class BoaResultScreen extends StatelessWidget {
                 icon: Icons.home_outlined,
                 onPressed: () {
                   controller.reset();
-                  context.read<BoaChecklistController>().reset();
                   context.go(RouteConstants.mainLayout);
                 },
               ),
@@ -225,8 +256,7 @@ class BoaResultScreen extends StatelessWidget {
   }
 
   Future<void> _generatePDF(BuildContext context, BoaController controller, baby, parent) async {
-    final auth = context.read<AuthProvider>();
-    final isAsha = auth.phoneNumber == null; // A heuristic: ASHA logs in with email
+    final isAsha = context.read<AshaProvider>().isLoggedIn;
 
     final selection = await ReportTypeSelectionDialog.show(context, isAshaDefault: isAsha);
     if (selection == null || !context.mounted) return; // User cancelled
@@ -240,12 +270,14 @@ class BoaResultScreen extends StatelessWidget {
     try {
       final reportService = BoaReportService();
       final l10n = AppLocalizations.of(context);
-      final ageStr = baby?.ageMonths != null ? '${baby.ageMonths} months' : 'N/A';
+      final ageStr = baby?.ageMonths != null ? '${baby.ageMonths}' : 'N/A';
       await reportService.generateAndShareReport(
         reportType: selection == ReportSelectionType.clinical ? BoaReportType.clinical : BoaReportType.parent,
         babyName: baby?.name ?? 'Unknown',
         age: ageStr,
-        screeningId: 'BOA-${DateTime.now().millisecondsSinceEpoch}',
+        // Same report number as the copy stored for the doctor.
+        screeningId: reportNumber('boa', controller.sessionScreeningId),
+        childCode: baby?.childCode as String?,
         outcome: controller.state.outcome!,
         trials: controller.state.trials,
         l10n: l10n,
@@ -253,7 +285,7 @@ class BoaResultScreen extends StatelessWidget {
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error generating report: $e')),
+          SnackBar(content: Text(AppLocalizations.of(context).tr('brPdfError'))),
         );
       }
     } finally {
@@ -346,80 +378,104 @@ class _TrialsTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final head = AppTextStyles.caption.copyWith(fontWeight: FontWeight.w800, color: AppColors.textSecondary);
     return Column(
       children: [
         Container(
-          decoration: BoxDecoration(color: AppColors.primaryLight.withValues(alpha: 0.2)),
+          color: AppColors.surfaceVariant,
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m, vertical: AppSpacing.s),
-          child: Row(
-            children: [
-              Expanded(child: Text('Level', style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.bold))),
-              Expanded(child: Text('Freq', style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.bold))),
-              Expanded(flex: 2, child: Text('Result', style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.bold))),
-            ],
-          ),
+          child: Row(children: [
+            SizedBox(width: 28, child: Text('#', style: head)),
+            Expanded(flex: 2, child: Text(l.tr('stimulus'), style: head)),
+            Expanded(flex: 3, child: Text(l.tr('brObserver'), style: head)),
+            Expanded(flex: 3, child: Text(l.tr('brAiAnalysis'), style: head)),
+          ]),
         ),
         ...trials.asMap().entries.map((entry) {
           final i = entry.key;
           final t = entry.value;
-          final bool isLast = i == trials.length - 1;
-          
+          final a = t.analysis;
+          final agrees = t.aiAgrees;
+          final obsColor = switch (t.response) {
+            BoaResponse.responseDetected => AppColors.success,
+            BoaResponse.noResponse => AppColors.error,
+            BoaResponse.uncertain => const Color(0xFFB45309),
+          };
+          final aiText = a == null
+              ? l.tr('brNotAvailable')
+              : (a.verdict == BoaAiVerdict.response
+                  ? '${l.responseType(a.responseType)}${a.latencyMs != null ? ' · ${a.latencyMs} ms' : ''}'
+                  : l.aiVerdict(a.verdict));
           return Container(
             decoration: BoxDecoration(
-              border: isLast ? null : Border(bottom: BorderSide(color: AppColors.border.withValues(alpha: 0.5))),
+              border: i == trials.length - 1
+                  ? null
+                  : const Border(bottom: BorderSide(color: AppColors.border)),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m, vertical: AppSpacing.m),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text(t.dbLevel.label, style: AppTextStyles.bodySmall)),
-                      Expanded(child: Text(t.frequency.label, style: AppTextStyles.bodySmall)),
-                      Expanded(
-                        flex: 2,
-                        child: Text(
-                          t.response.label,
-                          style: AppTextStyles.bodySmall.copyWith(
-                            color: t.response == BoaResponse.responseDetected ? AppColors.success : AppColors.error,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m, vertical: AppSpacing.m),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(width: 28, child: Text('${i + 1}', style: AppTextStyles.bodySmall)),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                      t.isCatchTrial
+                          ? l.tr('brSilent')
+                          : (t.frequency == BoaFrequency.voice
+                              ? '${t.dbLevel.label}\n${l.frequency(BoaFrequency.voice)}'
+                              : t.dbLevel.label),
+                      style: AppTextStyles.bodySmall.copyWith(fontWeight: FontWeight.w700)),
                 ),
-                if (t.cvExplanation != null && t.cvExplanation!.isNotEmpty)
-                  Container(
-                    margin: const EdgeInsets.only(left: AppSpacing.m, right: AppSpacing.m, bottom: AppSpacing.m),
-                    padding: const EdgeInsets.all(AppSpacing.s),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.circular(AppSpacing.radiusS),
-                      border: Border.all(color: AppColors.border),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(Icons.psychology_outlined, size: 16, color: AppColors.primary),
-                        const SizedBox(width: AppSpacing.s),
-                        Expanded(
-                          child: Text(
-                            t.cvExplanation!,
-                            style: AppTextStyles.caption.copyWith(fontStyle: FontStyle.italic, color: AppColors.textSecondary),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                      t.decidedBy == BoaDecider.app
+                          ? '${l.observerResponse(t.response)} (${l.tr('btByApp')})'
+                          : l.observerResponse(t.response),
+                      style: AppTextStyles.bodySmall.copyWith(color: obsColor, fontWeight: FontWeight.w700)),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Row(children: [
+                    if (agrees != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Icon(agrees ? Icons.check_rounded : Icons.compare_arrows_rounded,
+                            size: 14, color: agrees ? AppColors.success : const Color(0xFFB45309)),
+                      ),
+                    Expanded(child: Text(aiText, style: AppTextStyles.bodySmall)),
+                  ]),
+                ),
+              ]),
+              if (a != null || t.videoOffsetMs != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  [
+                    if (a != null) l.aiWhy(a),
+                    if (t.videoOffsetMs != null) l.tr('brVideoAt', {'t': _fmtDuration(t.videoOffsetMs!)}),
+                    if (agrees == false) l.tr('brDisagree'),
+                  ].join(' '),
+                  style: AppTextStyles.caption.copyWith(color: AppColors.textSecondary),
+                ),
               ],
-            ),
+            ]),
           );
         }),
       ],
     );
   }
+}
+
+String _fmtDuration(int ms) {
+  final s = ms ~/ 1000;
+  return '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
+}
+
+String _avgNoise(List<BoaTrial> trials, AppLocalizations l) {
+  final v = trials.map((t) => t.noiseDb).where((n) => n > 0).toList();
+  if (v.isEmpty) return l.tr('brNotMeasured');
+  return '≈${(v.reduce((a, b) => a + b) / v.length).round()} dB SPL';
 }
 
 class _SectionLabel extends StatelessWidget {

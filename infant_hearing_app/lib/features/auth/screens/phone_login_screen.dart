@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
-import 'package:infant_hearing_app/core/constants/app_strings.dart';
 import 'package:infant_hearing_app/core/localization/app_localizations.dart';
 import 'package:infant_hearing_app/core/theme/app_colors.dart';
 import 'package:infant_hearing_app/core/theme/app_spacing.dart';
@@ -14,8 +13,8 @@ import 'package:infant_hearing_app/core/utils/validators.dart';
 import 'package:infant_hearing_app/shared/widgets/app_button.dart';
 import 'package:infant_hearing_app/shared/widgets/app_text_field.dart';
 import 'package:infant_hearing_app/shared/widgets/app_card.dart';
-import 'package:infant_hearing_app/shared/widgets/app_logo.dart';
 import 'package:infant_hearing_app/features/auth/widgets/password_field.dart';
+import 'package:infant_hearing_app/features/auth/services/device_account_store.dart';
 
 class PhoneLoginScreen extends StatelessWidget {
   const PhoneLoginScreen({super.key});
@@ -52,7 +51,17 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    // The account last used on this phone: fill it in (it signs in offline).
+    final saved = context.read<AuthProvider>().savedAccount;
+    _tabController = TabController(length: 2, vsync: this, initialIndex: saved?.method == SignInMethod.email ? 1 : 0);
+    if (saved?.method == SignInMethod.email) _emailController.text = saved!.login;
+    if (saved?.method == SignInMethod.phone) {
+      final digits = saved!.login.replaceFirst(RegExp(r'^\+91'), '');
+      if (RegExp(r'^\d{10}$').hasMatch(digits)) {
+        _phoneController.text = digits;
+        _isPhoneValid = true;
+      }
+    }
     _phoneController.addListener(_validatePhone);
   }
 
@@ -97,7 +106,7 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
     if (_phoneFormKey.currentState?.validate() ?? false) {
       final authProvider = context.read<AuthProvider>();
       final success = await authProvider.sendOtp(_phoneController.text.trim());
-      
+
       if (!mounted) return;
 
       if (success && authProvider.status != AuthStatus.error) {
@@ -106,8 +115,22 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
           SnackBar(content: Text(l10n.otpSentSuccess)),
         );
       } else {
-        _showError(authProvider.errorMessage ?? l10n.failedSendOtp);
+        _showError(authProvider.errorTextIn(l10n) ?? l10n.failedSendOtp);
       }
+    }
+  }
+
+  /// The number was validated when the first code was sent; the form now
+  /// holds the (possibly empty) code box, so don't validate it again.
+  Future<void> _handleResendOtp(AppLocalizations l10n) async {
+    final authProvider = context.read<AuthProvider>();
+    final success = await authProvider.sendOtp(_phoneController.text.trim());
+    if (!mounted) return;
+    if (success && authProvider.status != AuthStatus.error) {
+      _otpController.clear();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.otpSentSuccess)));
+    } else {
+      _showError(authProvider.errorTextIn(l10n) ?? l10n.failedSendOtp);
     }
   }
 
@@ -115,15 +138,15 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
     if (_otpController.text.length == 6) {
       final authProvider = context.read<AuthProvider>();
       final appProvider = context.read<AppProvider>();
-      
+
       final success = await authProvider.verifyOtp(_otpController.text.trim());
-      
+
       if (!mounted) return;
 
       if (success && authProvider.status != AuthStatus.error) {
         await appProvider.initializeApp();
       } else {
-        _showError(authProvider.errorMessage ?? l10n.chatbotErrorMessage);
+        _showError(authProvider.errorTextIn(l10n) ?? l10n.tr('loginFailed'));
       }
     } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -148,8 +171,24 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
     if (success && authProvider.status != AuthStatus.error) {
       await appProvider.initializeApp();
     } else {
-      _showError(authProvider.errorMessage ?? 'Login failed. Please try again.');
+      _showError(authProvider.errorTextIn(AppLocalizations.of(context)) ?? AppLocalizations.of(context).tr('loginFailed'));
     }
+  }
+
+  Future<void> _handleForgotPassword() async {
+    final l10n = AppLocalizations.of(context);
+    final email = _emailController.text.trim();
+    if (Validators.email(email) != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.tr('enterEmailFirst'))));
+      return;
+    }
+    final auth = context.read<AuthProvider>();
+    final ok = await auth.sendPasswordReset(email);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok ? l10n.tr('resetLinkSent', {'email': email}) : (auth.errorMessage ?? l10n.tr('resetLinkFailed'))),
+      backgroundColor: ok ? null : AppColors.error,
+    ));
   }
 
   Future<void> _handleGoogleSignIn() async {
@@ -164,124 +203,166 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
       await appProvider.initializeApp();
     } else {
       if (authProvider.status != AuthStatus.idle) {
-        _showError(authProvider.errorMessage ?? 'Google Sign In failed.');
+        _showError(authProvider.errorTextIn(AppLocalizations.of(context)) ?? AppLocalizations.of(context).tr('loginFailed'));
       }
+    }
+  }
+
+  Future<void> _continueAsSaved() async {
+    final app = context.read<AppProvider>();
+    if (await context.read<AuthProvider>().continueAsSaved()) await app.initializeApp();
+  }
+
+  /// Back arrow and the phone's Back button: from the code step back to the
+  /// number, otherwise back to choosing the role.
+  void _back() {
+    if (_otpSent) {
+      setState(() => _otpSent = false);
+    } else {
+      context.go(RouteConstants.roleSelection);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final status = context.watch<AuthProvider>().status;
+    final auth = context.watch<AuthProvider>();
+    final status = auth.status;
     final isLoading = status == AuthStatus.loading;
+    final saved = auth.savedAccount;
+    final savedName = saved == null ? '' : (saved.name.isNotEmpty ? saved.name : saved.login);
 
-    return Scaffold(
-      backgroundColor: AppColors.surface,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: AppColors.textPrimary),
-          onPressed: () {
-            if (_otpSent) {
-              setState(() => _otpSent = false);
-            } else {
-              context.go(RouteConstants.roleSelection);
-            }
-          },
+    return BackButtonListener(
+      // The phone's Back button does what the back arrow does. (It closed the
+      // app: sign-in is the first page, where go_router ignores PopScope.)
+      onBackButtonPressed: () async {
+        // A page or dialog opened on top (e.g. sign-up) handles its own Back.
+        if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+        _back();
+        return true;
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.surface,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: AppColors.textPrimary),
+            onPressed: _back,
+          ),
         ),
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxl),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const SizedBox(height: 10),
-                    const Center(child: AppLogo(size: 80)),
-                    const SizedBox(height: AppSpacing.m),
-                    Text(
-                      l10n.appName.toUpperCase(),
-                      style: AppTextStyles.h1.copyWith(letterSpacing: 2, fontSize: 22),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      'Parent / Caregiver Sign In',
-                      style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w600, color: AppColors.primary),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 24),
-
-                    // Tab Bar
-                    Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.secondary.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(12),
+        body: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxl),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 4),
+                      Center(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(AppSpacing.radiusL),
+                          child: Image.asset('assets/images/app_logo.png', width: 64, height: 64),
+                        ),
                       ),
-                      padding: const EdgeInsets.all(4),
-                      child: TabBar(
-                        controller: _tabController,
-                        indicator: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                          boxShadow: [
-                            BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 4, offset: const Offset(0, 2)),
+                      const SizedBox(height: AppSpacing.m),
+                      Text(
+                        l10n.tr('parentLoginTitle'),
+                        style: AppTextStyles.h1,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        l10n.tr('parentLoginSubtitle'),
+                        style: AppTextStyles.bodyMedium,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 24),
+                      if (saved != null && !saved.usesSecret) ...[
+                        AppCard(
+                          color: AppColors.primary.withValues(alpha: 0.05),
+                          padding: const EdgeInsets.all(AppSpacing.m),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(l10n.tr('authSavedBody', {'name': savedName}), style: AppTextStyles.bodyMedium),
+                              const SizedBox(height: AppSpacing.m),
+                              AppPrimaryButton(
+                                label: l10n.tr('authContinue', {'name': savedName}),
+                                onPressed: isLoading ? null : _continueAsSaved,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                      ],
+
+                      // Tab Bar
+                      Container(
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceVariant,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        padding: const EdgeInsets.all(4),
+                        child: TabBar(
+                          controller: _tabController,
+                          indicator: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                            boxShadow: [
+                              BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 4, offset: const Offset(0, 2)),
+                            ],
+                          ),
+                          labelColor: AppColors.primary,
+                          unselectedLabelColor: AppColors.textSecondary,
+                          labelStyle: AppTextStyles.button.copyWith(fontSize: 14),
+                          dividerColor: Colors.transparent,
+                          tabs: [
+                            Tab(text: l10n.tr('tabPhoneOtp'), icon: const Icon(Icons.phone_android_rounded, size: 18)),
+                            Tab(text: l10n.tr('tabEmailGoogle'), icon: const Icon(Icons.mail_outline_rounded, size: 18)),
                           ],
                         ),
-                        labelColor: AppColors.primary,
-                        unselectedLabelColor: AppColors.textSecondary,
-                        labelStyle: AppTextStyles.button.copyWith(fontSize: 14),
-                        dividerColor: Colors.transparent,
-                        tabs: const [
-                          Tab(text: 'Phone OTP', icon: Icon(Icons.phone_android_rounded, size: 18)),
-                          Tab(text: 'Email / Google', icon: Icon(Icons.mail_outline_rounded, size: 18)),
-                        ],
                       ),
-                    ),
-                    const SizedBox(height: 24),
+                      const SizedBox(height: 24),
 
-                    // Tab Views inside sizing builder
-                    AnimatedBuilder(
-                      animation: _tabController,
-                      builder: (context, _) {
-                        return _tabController.index == 0
-                            ? _buildPhoneTab(l10n, isLoading)
-                            : _buildEmailGoogleTab(l10n, isLoading);
-                      },
+                      // Tab Views inside sizing builder
+                      AnimatedBuilder(
+                        animation: _tabController,
+                        builder: (context, _) {
+                          return _tabController.index == 0
+                              ? _buildPhoneTab(l10n, isLoading)
+                              : _buildEmailGoogleTab(l10n, isLoading);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Footer Navigation to Register
+              Container(
+                padding: const EdgeInsets.all(AppSpacing.l),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  boxShadow: [
+                    BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 10, offset: const Offset(0, -4)),
+                  ],
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(l10n.tr('newUserQ'), style: AppTextStyles.bodyMedium),
+                    TextButton(
+                      onPressed: () => context.push(RouteConstants.register),
+                      child: Text(l10n.tr('createAccount')),
                     ),
                   ],
                 ),
               ),
-            ),
-
-            // Footer Navigation to Register
-            Container(
-              padding: const EdgeInsets.all(AppSpacing.l),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                boxShadow: [
-                  BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 10, offset: const Offset(0, -4)),
-                ],
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text("New user? ", style: AppTextStyles.bodyMedium),
-                  InkWell(
-                    onTap: () => context.push(RouteConstants.register),
-                    child: Text(
-                      "Register First",
-                      style: AppTextStyles.button.copyWith(color: AppColors.primary, decoration: TextDecoration.underline),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -302,7 +383,7 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
           if (!_otpSent) ...[
             AppTextField(
               controller: _phoneController,
-              label: AppStrings.phoneNumber,
+              label: l10n.tr('mobileNumber'),
               hint: l10n.enterPhoneHint,
               prefixIcon: Icons.phone_android_rounded,
               keyboardType: TextInputType.phone,
@@ -312,17 +393,17 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
               ],
               validator: (value) {
                 if (value == null || value.isEmpty) {
-                  return AppStrings.fieldRequired;
+                  return l10n.tr('fieldRequiredShort');
                 }
                 if (value.length != 10) {
-                  return AppStrings.invalidPhone;
+                  return l10n.tr('invalidPhone10');
                 }
                 return null;
               },
             ),
             const SizedBox(height: AppSpacing.xxl),
             AppPrimaryButton(
-              label: 'Send OTP',
+              label: l10n.tr('sendOtp'),
               onPressed: (_isPhoneValid && !isLoading) ? () => _handleSendOtp(l10n) : null,
               isLoading: isLoading,
             ),
@@ -341,16 +422,24 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
             ),
             const SizedBox(height: AppSpacing.xxl),
             AppPrimaryButton(
-              label: 'Verify & Login',
+              label: l10n.tr('verifyAndSignIn'),
               onPressed: !isLoading ? () => _handleVerifyOtp(l10n) : null,
               isLoading: isLoading,
             ),
             const SizedBox(height: AppSpacing.m),
-            Center(
-              child: TextButton(
-                onPressed: isLoading ? null : () => setState(() => _otpSent = false),
-                child: Text('Change Phone Number', style: AppTextStyles.button.copyWith(color: AppColors.primary)),
-              ),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: AppSpacing.s,
+              children: [
+                TextButton(
+                  onPressed: isLoading ? null : () => setState(() => _otpSent = false),
+                  child: Text(l10n.tr('changeNumber')),
+                ),
+                TextButton(
+                  onPressed: isLoading ? null : () => _handleResendOtp(l10n),
+                  child: Text(l10n.tr('resendCode')),
+                ),
+              ],
             ),
           ],
           const SizedBox(height: AppSpacing.xl),
@@ -363,8 +452,8 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
                 const SizedBox(width: AppSpacing.m),
                 Expanded(
                   child: Text(
-                    "You must be a registered parent/caregiver to log in with OTP.",
-                    style: AppTextStyles.caption.copyWith(color: AppColors.primary, fontWeight: FontWeight.w600),
+                    l10n.tr('otpInfo'),
+                    style: AppTextStyles.bodySmall.copyWith(color: AppColors.primaryDark),
                   ),
                 ),
               ],
@@ -382,13 +471,13 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'SIGN IN WITH EMAIL OR GOOGLE',
+            l10n.tr('emailSignInHeading').toUpperCase(),
             style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.w800, color: AppColors.textSecondary),
           ),
           const SizedBox(height: AppSpacing.m),
           AppTextField(
             controller: _emailController,
-            label: 'Email Address',
+            label: l10n.tr('emailAddress'),
             prefixIcon: Icons.mail_outline_rounded,
             keyboardType: TextInputType.emailAddress,
             validator: Validators.email,
@@ -397,14 +486,21 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
           const SizedBox(height: AppSpacing.m),
           PasswordField(
             controller: _passwordController,
-            label: 'Password',
+            label: l10n.tr('password'),
             validator: Validators.password,
             textInputAction: TextInputAction.done,
             onFieldSubmitted: (_) => _handleEmailLogin(),
           ),
-          const SizedBox(height: AppSpacing.xxl),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: isLoading ? null : _handleForgotPassword,
+              child: Text(l10n.tr('forgotPassword')),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.m),
           AppPrimaryButton(
-            label: 'Sign In with Email',
+            label: l10n.tr('signInEmail'),
             onPressed: !isLoading ? _handleEmailLogin : null,
             isLoading: isLoading,
           ),
@@ -414,7 +510,7 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
               const Expanded(child: Divider()),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
-                child: Text('or', style: AppTextStyles.caption),
+                child: Text(l10n.or, style: AppTextStyles.caption),
               ),
               const Expanded(child: Divider()),
             ],
@@ -432,7 +528,7 @@ class _UnifiedLoginBodyState extends State<_UnifiedLoginBody> with SingleTickerP
               ),
               icon: const Icon(Icons.g_mobiledata_rounded, size: 32, color: Colors.blue),
               label: Text(
-                'Sign In with Google',
+                l10n.tr('signInGoogle'),
                 style: AppTextStyles.button.copyWith(color: AppColors.textPrimary, fontSize: 16),
               ),
             ),

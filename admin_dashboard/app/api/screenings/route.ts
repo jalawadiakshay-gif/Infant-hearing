@@ -1,32 +1,21 @@
 export const dynamic = "force-dynamic";
 
-import { NextResponse } from "next/server";
-import { db } from "@/lib/firebase-admin";
+import { requireAdmin } from "@/lib/require-admin";
+import { loadRecords, serverError } from "@/lib/server/records";
 
+/** All screenings with child and examiner names, newest first. */
 export async function GET(req: Request) {
-  const { searchParams } = new URL(req.url);
-  const limit = parseInt(searchParams.get("limit") ?? "100");
-  const type = searchParams.get("type");
-  const result = searchParams.get("result");
-
+  const auth = await requireAdmin(req);
+  if ("error" in auth) return auth.error;
   try {
-    let query: FirebaseFirestore.Query = db.collection("screenings").orderBy("date", "desc").limit(limit);
-    if (type) query = query.where("type", "==", type);
-    if (result) query = query.where("result", "==", result);
-
-    const snap = await query.get();
-    const screenings = snap.docs.map((doc) => {
-      const d = doc.data();
-      return {
-        screeningId: doc.id,
-        ...d,
-        date: d.date?.toDate?.()?.toISOString() ?? null,
-        createdAt: d.createdAt?.toDate?.()?.toISOString() ?? null,
-      };
-    });
-    return NextResponse.json({ screenings, total: screenings.length });
+    const { screenings } = await loadRecords();
+    // The list does not need questionnaire answers; keep the payload small.
+    const rows = screenings.map(({ q, ...s }) => ({
+      ...s,
+      q: q ? { score: q.score, pct: q.pct, age: q.age } : undefined,
+    }));
+    return Response.json({ screenings: rows, total: rows.length });
   } catch (err) {
-    return NextResponse.json({ error: String(err) }, { status: 500 });
+    return serverError("api/screenings", err);
   }
 }
-

@@ -44,9 +44,10 @@ The system uses a unified data model across all user roles:
 **Screens:**
 - `splash_screen.dart` - App introduction
 - `role_selection_screen.dart` - Role choice
-- `phone_login_screen.dart` - Phone number entry
-- `otp_verification_screen.dart` - OTP verification
-- `language_selection_screen.dart` - Language preference
+- `phone_login_screen.dart` - Phone number / OTP and email sign-in
+- `register_screen.dart` - Sign-up (also works offline)
+
+The app starts in English; the language (English, Hindi, Kannada, Marathi) can be changed on the first screen, on Home and in Profile.
 
 **Providers:**
 - `auth_provider.dart` - Authentication state management
@@ -374,16 +375,12 @@ Key Flutter packages:
 - `google_mlkit_pose_detection` - Pose estimation
 - `pdf` - PDF generation
 - `printing` - PDF sharing
-- `flutter_animate` - Animations
-- `lottie` - Lottie animations
 - `uuid` - UUID generation
 - `video_compress` - Video compression to <5 MB
 - `shared_preferences` - Local storage
 - `speech_to_text` - Speech recognition
 - `connectivity_plus` - Connectivity monitoring
-- `flutter_local_notifications` - Push notifications
-- `syncfusion_flutter_charts` - Charts (if needed)
-- `cached_network_image` - Image loading
+- `flutter_local_notifications` - On-device reminders
 
 ---
 
@@ -391,16 +388,15 @@ Key Flutter packages:
 
 | Category | Screens |
 |----------|---------|
-| Auth | 7 (splash, login, register, OTP, role select, language select, phone login) |
+| Auth | 4 (splash, role select, sign-in, register) |
 | Baby | 2 (profile, child detail) |
 | Questionnaire | 3 (screen, result) |
-| BOA | 5 (intro, wizard, test, result, checklist) |
+| BOA | 4 (intro, wizard, test, result) |
 | ASHA | 5 (dashboard, detail, village, login, batch registration) |
-| Parent | 3 (info, profile, simple profile) |
+| Parent | 1 (guardian profile) |
 | Home | 1 (main home screen) |
 | History | 1 (history screen) |
 | Medical Insights | 1 |
-| Settings | 1 (language select) |
 
 ---
 

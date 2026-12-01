@@ -2,16 +2,23 @@ import 'package:flutter/material.dart';
 import '../../../data/models/v2/app_user.dart';
 import '../../../data/services/v2/app_firestore_service.dart';
 
+/// The signed-in parent / guardian profile.
 class ParentProvider extends ChangeNotifier {
   final AppFirestoreService firestoreService;
 
+  /// Complete profile (guardian form saved) — gates onboarding.
   AppUser? _parent;
+
+  /// Whatever profile exists (may be the minimal auto-created one); used to
+  /// pre-fill the guardian form.
+  AppUser? _draft;
   bool _isSaving = false;
   bool _hasDeclared = false;
 
   ParentProvider({required this.firestoreService});
 
   AppUser? get parent => _parent;
+  AppUser? get draft => _parent ?? _draft;
   bool get isSaving => _isSaving;
   bool get hasParentData => _parent != null;
   bool get hasDeclared => _hasDeclared;
@@ -24,11 +31,18 @@ class ParentProvider extends ChangeNotifier {
   String? _errorMessage;
   String? get errorMessage => _errorMessage;
 
+  /// Called by the session bootstrap with the stored profile.
+  void setFromProfile(AppUser? profile) {
+    _draft = profile;
+    _parent = (profile != null && profile.isProfileComplete) ? profile : null;
+    _hasDeclared = _parent != null;
+    notifyListeners();
+  }
+
   Future<void> fetchParent() async {
     _errorMessage = null;
     try {
-      _parent = await firestoreService.getCurrentUser();
-      notifyListeners();
+      setFromProfile(await firestoreService.getCurrentUser());
     } catch (e) {
       _errorMessage = e.toString();
       notifyListeners();
@@ -43,6 +57,7 @@ class ParentProvider extends ChangeNotifier {
     try {
       await firestoreService.saveUser(parent);
       _parent = parent;
+      _draft = parent;
       return true;
     } catch (e) {
       _errorMessage = e.toString();
@@ -55,6 +70,7 @@ class ParentProvider extends ChangeNotifier {
 
   Future<void> clearParent() async {
     _parent = null;
+    _draft = null;
     _hasDeclared = false;
     notifyListeners();
   }

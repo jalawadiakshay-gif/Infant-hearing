@@ -42,6 +42,8 @@ class BoaReportService {
     required BoaOutcome outcome,
     required List<BoaTrial> trials,
     required AppLocalizations l10n,
+    DateTime? screeningDate,
+    String? childCode,
   }) async {
     await _initFonts();
     final pdf = pw.Document();
@@ -65,7 +67,7 @@ class BoaReportService {
           return [
             _buildHeader(isClinical, l10n),
             pw.SizedBox(height: 20),
-            _buildChildInfo(babyName, age, screeningId, l10n),
+            _buildChildInfo(babyName, age, screeningId, l10n, screeningDate: screeningDate, childCode: childCode),
             pw.SizedBox(height: 20),
             _buildOutcomeHeroCard(outcome, l10n),
             pw.SizedBox(height: 15),
@@ -74,7 +76,7 @@ class BoaReportService {
             _buildScreeningTimeline(l10n),
             pw.SizedBox(height: 20),
             _buildFollowUpActions(outcome, l10n),
-            
+
             if (isClinical) ...[
               pw.SizedBox(height: 30),
               _buildClinicalSummary(outcome, l10n),
@@ -122,7 +124,8 @@ class BoaReportService {
     );
   }
 
-  pw.Widget _buildChildInfo(String name, String age, String screeningId, AppLocalizations l10n) {
+  pw.Widget _buildChildInfo(String name, String age, String screeningId, AppLocalizations l10n,
+      {DateTime? screeningDate, String? childCode}) {
     return pw.Container(
       padding: const pw.EdgeInsets.all(15),
       decoration: pw.BoxDecoration(
@@ -137,21 +140,27 @@ class BoaReportService {
           pw.Divider(color: PdfColors.grey400),
           pw.SizedBox(height: 5),
           pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  _infoRow(l10n.pdfChildName, name),
-                  _infoRow(l10n.pdfAgeLabel, '$age ${l10n.pdfMonths}'),
-                ],
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    _infoRow(l10n.pdfChildName, name),
+                    if (childCode != null && childCode.isNotEmpty) _infoRow(l10n.tr('childId'), childCode),
+                    _infoRow(l10n.pdfAgeLabel, _ageText(age, l10n)),
+                  ],
+                ),
               ),
-              pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  _infoRow(l10n.pdfScreeningDate, DateTime.now().toLocal().toString().split(' ')[0]),
-                  _infoRow(l10n.pdfScreeningId, screeningId),
-                ],
+              pw.SizedBox(width: 12),
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    _infoRow(l10n.pdfScreeningDate, _ymd(screeningDate ?? DateTime.now())),
+                    _infoRow(l10n.pdfScreeningId, screeningId),
+                  ],
+                ),
               ),
             ],
           ),
@@ -160,14 +169,24 @@ class BoaReportService {
     );
   }
 
+  /// "3" -> "3 months", "1" -> "1 month"; text that already carries its unit is kept as is.
+  static String _ageText(String age, AppLocalizations l10n) {
+    final n = int.tryParse(age.trim());
+    if (n == null) return age;
+    return '$n ${n == 1 ? l10n.tr('pdfMonth') : l10n.pdfMonths}';
+  }
+
+  static String _ymd(DateTime d) => d.toLocal().toString().split(' ')[0];
+
   pw.Widget _infoRow(String label, String value) {
     return pw.Padding(
       padding: const pw.EdgeInsets.symmetric(vertical: 3),
       child: pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          pw.SizedBox(width: 100, child: pw.Text(label, style: _textStyle(fontSize: 10, color: PdfColors.grey700))),
+          pw.SizedBox(width: 90, child: pw.Text(label, style: _textStyle(fontSize: 10, color: PdfColors.grey700))),
           pw.Text(': ', style: _textStyle(fontSize: 10, color: PdfColors.grey700)),
-          pw.Text(value, style: _textStyle(isBold: true, fontSize: 10)),
+          pw.Expanded(child: pw.Text(value, style: _textStyle(isBold: true, fontSize: 10))),
         ],
       ),
     );
@@ -282,7 +301,19 @@ class BoaReportService {
               color: isCompleted ? PdfColors.green : PdfColors.grey400,
             ),
             child: pw.Center(
-              child: isCompleted ? pw.Text('✓', style: _textStyle(fontSize: 8, color: PdfColors.white)) : pw.SizedBox(),
+              // Drawn tick: the bundled fonts have no check-mark glyph.
+              child: isCompleted
+                  ? pw.CustomPaint(
+                      size: const PdfPoint(12, 12),
+                      painter: (canvas, size) => canvas
+                        ..setStrokeColor(PdfColors.white)
+                        ..setLineWidth(1.4)
+                        ..moveTo(3, 6.2)
+                        ..lineTo(5.2, 4)
+                        ..lineTo(9, 8.2)
+                        ..strokePath(),
+                    )
+                  : pw.SizedBox(),
             ),
           ),
           pw.SizedBox(width: 10),
@@ -342,7 +373,14 @@ class BoaReportService {
       child: pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          pw.Text('⚠ ', style: _textStyle(fontSize: 14, color: PdfColor.fromHex('#F57F17'))),
+          // Drawn warning badge: the bundled fonts have no warning-sign glyph.
+          pw.Container(
+            width: 14,
+            height: 14,
+            margin: const pw.EdgeInsets.only(right: 6, top: 1),
+            decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, color: PdfColor.fromHex('#F57F17')),
+            child: pw.Center(child: pw.Text('!', style: _textStyle(isBold: true, fontSize: 9, color: PdfColors.white))),
+          ),
           pw.Expanded(
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -387,32 +425,77 @@ class BoaReportService {
   }
 
   pw.Widget _buildDetailedTrials(List<BoaTrial> trials, AppLocalizations l10n) {
+    pw.Widget cell(String text, {bool bold = false}) => pw.Padding(
+          padding: const pw.EdgeInsets.all(5),
+          child: pw.Text(text, style: _textStyle(isBold: bold, fontSize: bold ? 9 : 8)),
+        );
+    String observer(BoaResponse r) {
+      switch (r) {
+        case BoaResponse.responseDetected: return 'Response observed';
+        case BoaResponse.noResponse:       return l10n.boaNoResponse;
+        case BoaResponse.uncertain:        return l10n.boaUncertain;
+      }
+    }
+    String ai(BoaTrial t) {
+      final a = t.analysis;
+      if (a == null) return 'Unavailable';
+      if (a.verdict != BoaAiVerdict.response) return a.verdict.label;
+      final lat = a.latencyMs != null ? ', ${a.latencyMs} ms' : '';
+      return '${a.responseType.label}$lat (${(a.confidence * 100).round()}%)';
+    }
+    String video(int? ms) {
+      if (ms == null) return '-';
+      final s = ms ~/ 1000;
+      return '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
+    }
+
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
-        pw.Text('Audio Response Details', style: _textStyle(isBold: true, fontSize: 12)),
+        pw.Text('Trial Details', style: _textStyle(isBold: true, fontSize: 12)),
         pw.SizedBox(height: 5),
         pw.Table(
           border: pw.TableBorder.all(color: PdfColors.grey300),
+          columnWidths: const {
+            0: pw.FixedColumnWidth(22),
+            1: pw.FlexColumnWidth(2),
+            2: pw.FlexColumnWidth(2.4),
+            3: pw.FlexColumnWidth(3.6),
+            4: pw.FixedColumnWidth(40),
+          },
           children: [
             pw.TableRow(
               decoration: const pw.BoxDecoration(color: PdfColors.grey200),
               children: [
-                pw.Padding(padding: const pw.EdgeInsets.all(5), child: pw.Text('Stimulus (dB HL)', style: _textStyle(isBold: true, fontSize: 10))),
-                pw.Padding(padding: const pw.EdgeInsets.all(5), child: pw.Text('Frequency', style: _textStyle(isBold: true, fontSize: 10))),
-                pw.Padding(padding: const pw.EdgeInsets.all(5), child: pw.Text('Response', style: _textStyle(isBold: true, fontSize: 10))),
-                pw.Padding(padding: const pw.EdgeInsets.all(5), child: pw.Text('Type', style: _textStyle(isBold: true, fontSize: 10))),
+                cell('#', bold: true),
+                cell('Stimulus', bold: true),
+                cell('Answer', bold: true),
+                cell('AI motion analysis (advisory)', bold: true),
+                cell('Video', bold: true),
               ],
             ),
-            ...trials.map((t) => pw.TableRow(
-              children: [
-                pw.Padding(padding: const pw.EdgeInsets.all(5), child: pw.Text(t.dbLevel.label, style: _textStyle(fontSize: 9))),
-                pw.Padding(padding: const pw.EdgeInsets.all(5), child: pw.Text(t.frequency.label, style: _textStyle(fontSize: 9))),
-                pw.Padding(padding: const pw.EdgeInsets.all(5), child: pw.Text(t.response == BoaResponse.responseDetected ? l10n.aiVerified : l10n.boaNoResponse, style: _textStyle(fontSize: 9))),
-                pw.Padding(padding: const pw.EdgeInsets.all(5), child: pw.Text(t.isCatchTrial ? l10n.boaCatchTrial : 'Trial', style: _textStyle(fontSize: 9))),
-              ],
-            )),
+            ...trials.asMap().entries.map((e) {
+              final t = e.value;
+              return pw.TableRow(children: [
+                cell('${e.key + 1}'),
+                cell(t.isCatchTrial ? l10n.boaCatchTrial : '${t.dbLevel.label}\n${t.frequency.label}'),
+                cell('${observer(t.response)}\n'
+                    '(${t.decidedBy == BoaDecider.app ? 'automatic' : 'observer'})'),
+                cell(ai(t)),
+                cell(video(t.videoOffsetMs)),
+              ]);
+            }),
           ],
+        ),
+        pw.SizedBox(height: 4),
+        pw.Text(
+          'Each stimulus lasts 3 s: a 1 kHz warble tone, followed at the same level by a '
+          'spoken "ba ba ba" voice if there was no reaction to the tone. Answers marked '
+          '"automatic" come from the AI motion analysis of the 3 s of sound (infant movement '
+          'compared with the pre-stimulus baseline), shown to the observer and not changed; '
+          'answers marked "observer" were entered by the person watching. This is a screening '
+          'aid, not a diagnosis. Video times refer to the stored session recording.',
+          style: _textStyle(fontSize: 7),
         ),
       ],
     );
@@ -426,6 +509,8 @@ class BoaReportService {
     required BoaOutcome outcome,
     required List<BoaTrial> trials,
     required AppLocalizations l10n,
+    DateTime? screeningDate,
+    String? childCode,
   }) async {
     final pdf = await _createDocument(
       reportType: reportType,
@@ -435,6 +520,8 @@ class BoaReportService {
       outcome: outcome,
       trials: trials,
       l10n: l10n,
+      screeningDate: screeningDate,
+      childCode: childCode,
     );
     return await pdf.save();
   }
@@ -447,6 +534,8 @@ class BoaReportService {
     required BoaOutcome outcome,
     required List<BoaTrial> trials,
     required AppLocalizations l10n,
+    DateTime? screeningDate,
+    String? childCode,
   }) async {
     final bytes = await generateReportBytes(
       reportType: reportType,
@@ -456,6 +545,8 @@ class BoaReportService {
       outcome: outcome,
       trials: trials,
       l10n: l10n,
+      screeningDate: screeningDate,
+      childCode: childCode,
     );
 
     final typeStr = reportType == BoaReportType.clinical ? 'Clinical' : 'Parent';

@@ -1,46 +1,69 @@
 export const dynamic = "force-dynamic";
 
-import { NextResponse } from "next/server";
+import { FieldValue } from "firebase-admin/firestore";
 import { db } from "@/lib/firebase-admin";
+import { requireAdmin } from "@/lib/require-admin";
+import { loadRecords, serverError } from "@/lib/server/records";
 
+const STATUSES = ["pending", "scheduled", "visited", "tested", "resolved"];
+const OUTCOMES = ["normal", "hearing_loss", "repeat"];
+
+/** All referrals with child and ASHA names, newest first. */
 export async function GET(req: Request) {
-  const { searchParams } = new URL(req.url);
-  const status = searchParams.get("status");
-
+  const auth = await requireAdmin(req);
+  if ("error" in auth) return auth.error;
   try {
-    let query: FirebaseFirestore.Query = db.collection("referrals").orderBy("date", "desc");
-    if (status) query = query.where("status", "==", status);
-
-    const snap = await query.get();
-    const referrals = snap.docs.map((doc) => {
-      const d = doc.data();
-      return {
-        referralId: doc.id,
-        ...d,
-        date: d.date?.toDate?.()?.toISOString() ?? null,
-        updatedAt: d.updatedAt?.toDate?.()?.toISOString() ?? null,
-        createdAt: d.createdAt?.toDate?.()?.toISOString() ?? null,
-      };
-    });
-    return NextResponse.json({ referrals, total: referrals.length });
+    const { referrals } = await loadRecords();
+    return Response.json({ referrals, total: referrals.length });
   } catch (err) {
-    return NextResponse.json({ error: String(err) }, { status: 500 });
+    return serverError("api/referrals", err);
   }
 }
 
+/**
+ * Updates a referral. Only the fields sent are changed — the ASHA worker's
+ * notes are never wiped by a status change (they were before).
+ */
 export async function PATCH(req: Request) {
-  try {
-    const { referralId, status, notes } = await req.json();
-    if (!referralId || !status) return NextResponse.json({ error: "Missing fields" }, { status: 400 });
+  const auth = await requireAdmin(req);
+  if ("error" in auth) return auth.error;
 
-    await db.collection("referrals").doc(referralId).update({
-      status,
-      notes: notes ?? "",
-      updatedAt: new Date(),
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json({ error: "Invalid request" }, { status: 400 });
+  }
+  const referralId = typeof body.referralId === "string" ? body.referralId : "";
+  if (!referralId) return Response.json({ error: "referralId is required" }, { status: 400 });
+
+  const update: Record<string, unknown> = {};
+  if (body.status !== undefined) {
+    if (typeof body.status !== "string" || !STATUSES.includes(body.status)) {
+      return Response.json({ error: "Unknown status" }, { status: 400 });
+    }
+    update.status = body.status;
+  }
+  if (body.outcome !== undefined) {
+    if (body.outcome === null || body.outcome === "") update.outcome = FieldValue.delete();
+    else if (typeof body.outcome === "string" && OUTCOMES.includes(body.outcome)) update.outcome = body.outcome;
+    else return Response.json({ error: "Unknown diagnostic result" }, { status: 400 });
+  }
+  if (typeof body.hospital === "string") update.hospital = body.hospital.trim().slice(0, 200);
+  if (typeof body.notes === "string") update.notes = body.notes.trim().slice(0, 2000);
+  if (Object.keys(update).length === 0) return Response.json({ error: "Nothing to update" }, { status: 400 });
+
+  try {
+    const ref = db.collection("referrals").doc(referralId);
+    const snap = await ref.get();
+    if (!snap.exists) return Response.json({ error: "Referral not found" }, { status: 404 });
+    await ref.update({
+      ...update,
+      updatedAt: FieldValue.serverTimestamp(),
+      updatedBy: auth.user.email ?? auth.user.uid,
     });
-    return NextResponse.json({ success: true });
+    return Response.json({ ok: true });
   } catch (err) {
-    return NextResponse.json({ error: String(err) }, { status: 500 });
+    return serverError("api/referrals PATCH", err);
   }
 }
-

@@ -1,142 +1,275 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:provider/provider.dart';
 
+import 'package:infant_hearing_app/core/clinical/result_level.dart';
+import 'package:infant_hearing_app/core/constants/route_constants.dart';
+import 'package:infant_hearing_app/core/localization/app_localizations.dart';
+import 'package:infant_hearing_app/core/providers/app_provider.dart';
+import 'package:infant_hearing_app/core/providers/language_provider.dart';
+import 'package:infant_hearing_app/features/profile/widgets/notification_settings.dart';
 import 'package:infant_hearing_app/core/theme/app_colors.dart';
 import 'package:infant_hearing_app/core/theme/app_spacing.dart';
 import 'package:infant_hearing_app/core/theme/app_text_styles.dart';
-import 'package:infant_hearing_app/core/constants/route_constants.dart';
-import 'package:infant_hearing_app/features/parent/providers/parent_provider.dart';
-import 'package:infant_hearing_app/features/baby/providers/baby_provider.dart';
-import 'package:infant_hearing_app/shared/widgets/app_card.dart';
-import 'package:infant_hearing_app/core/localization/app_localizations.dart';
-import 'package:infant_hearing_app/data/models/v2/child.dart';
 import 'package:infant_hearing_app/data/models/v2/app_user.dart';
-import 'package:infant_hearing_app/features/auth/providers/auth_provider.dart';
 import 'package:infant_hearing_app/data/services/v2/app_firestore_service.dart';
+import 'package:infant_hearing_app/features/asha/providers/asha_provider.dart';
+import 'package:infant_hearing_app/features/auth/providers/auth_provider.dart';
+import 'package:infant_hearing_app/features/auth/widgets/account_setup_banner.dart';
+import 'package:infant_hearing_app/features/baby/providers/baby_provider.dart';
+import 'package:infant_hearing_app/features/parent/providers/parent_provider.dart';
+import 'package:infant_hearing_app/features/records/screening_launcher.dart';
+import 'package:infant_hearing_app/shared/widgets/clinical_widgets.dart';
+import 'package:infant_hearing_app/shared/widgets/language_switcher.dart';
 
-class ProfileScreen extends StatelessWidget {
-  const ProfileScreen({super.key});
+/// Account, children, preferences, privacy and sign-out.
+class ProfileScreen extends StatefulWidget {
+  final bool standalone;
+  const ProfileScreen({super.key, this.standalone = false});
 
-  // ── Edit Profile ─────────────────────────────────────────────────────────────
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
 
-  static Future<void> _showEditProfileSheet(
-    BuildContext context,
-    AppUser? user,
-    AppFirestoreService firestore,
-  ) async {
-    if (user == null) return;
-    final nameCtrl = TextEditingController(text: user.name);
-    final phoneCtrl = TextEditingController(text: user.phone);
-    final emailCtrl = TextEditingController(text: user.email ?? '');
+class _ProfileScreenState extends State<ProfileScreen> {
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final asha = context.watch<AshaProvider>().asha;
+    final parent = context.watch<ParentProvider>().draft;
+    final user = asha ?? parent;
+    final babies = context.watch<BabyProvider>().babies;
+    final lang = context.watch<LanguageProvider>().language;
+
+    return Scaffold(
+      appBar: AppBar(
+        automaticallyImplyLeading: widget.standalone,
+        title: Text(l.tr('navProfile')),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(AppSpacing.l, AppSpacing.m, AppSpacing.l, AppSpacing.xxxl),
+        children: [
+          const AccountSetupBanner(),
+          _AccountCard(user: user, isAsha: asha != null, onEdit: user == null ? null : () => _editProfile(user, asha != null)),
+          if (asha == null) ...[
+            const SizedBox(height: AppSpacing.xl),
+            SectionHeader(
+              title: l.tr('myChildren'),
+              actionLabel: l.tr('addChildShort'),
+              onAction: () => context.push(RouteConstants.babyProfile),
+            ),
+            if (babies.isEmpty)
+              ClinicalCard(child: Text(l.tr('addChildBody'), style: AppTextStyles.bodyMedium))
+            else
+              ClinicalCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    for (var i = 0; i < babies.length; i++) ...[
+                      if (i > 0) const Divider(height: 1, indent: AppSpacing.l, endIndent: AppSpacing.l),
+                      ListTile(
+                        onTap: () => ScreeningLauncher.detail(context, babies[i]),
+                        leading: ChildAvatar(
+                          name: babies[i].name,
+                          size: 40,
+                          level: ResultLevel.of(babies[i].lastScreeningResult ?? babies[i].status),
+                        ),
+                        title: Text(babies[i].name),
+                        subtitle: Text('${ageLabel(l, babies[i].dob)} · ${babies[i].childCode ?? ''}'),
+                        trailing: StatusBadge(level: ResultLevel.of(babies[i].lastScreeningResult ?? babies[i].status)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+          const SizedBox(height: AppSpacing.xl),
+          SectionHeader(title: l.tr('preferences')),
+          ClinicalCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.translate_rounded),
+                  title: Text(l.tr('appLanguage')),
+                  subtitle: Text(lang.nativeName),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _chooseLanguage,
+                ),
+                const Divider(height: 1, indent: AppSpacing.l, endIndent: AppSpacing.l),
+                NotificationSettings(isAsha: asha != null),
+                if (asha != null) ...[
+                  const Divider(height: 1, indent: AppSpacing.l, endIndent: AppSpacing.l),
+                  ListTile(
+                    leading: const Icon(Icons.password_rounded),
+                    title: Text(l.tr('changePin')),
+                    subtitle: Text(l.tr('changePinSub')),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: _changePin,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          SectionHeader(title: l.tr('aboutHelp')),
+          ClinicalCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.privacy_tip_outlined),
+                  title: Text(l.tr('privacyData')),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => _showInfo(l.tr('privacyData'), [
+                    l.tr('privacy1'),
+                    l.tr('privacy2'),
+                    l.tr('privacy3'),
+                    l.tr('privacy4'),
+                  ]),
+                ),
+                const Divider(height: 1, indent: AppSpacing.l, endIndent: AppSpacing.l),
+                ListTile(
+                  leading: const Icon(Icons.medical_information_outlined),
+                  title: Text(l.tr('aboutApp')),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => _showInfo(l.tr('aboutApp'), [
+                    l.tr('about1'),
+                    l.tr('about2'),
+                    l.tr('about3'),
+                  ]),
+                ),
+                const Divider(height: 1, indent: AppSpacing.l, endIndent: AppSpacing.l),
+                ListTile(
+                  leading: const Icon(Icons.menu_book_outlined),
+                  title: Text(l.tr('toolLearn')),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push(RouteConstants.medicalInsights),
+                ),
+                const Divider(height: 1, indent: AppSpacing.l, endIndent: AppSpacing.l),
+                ListTile(
+                  leading: const Icon(Icons.support_agent_outlined),
+                  title: Text(l.tr('toolAssistant')),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push(RouteConstants.chatbot),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.error,
+              side: const BorderSide(color: AppColors.error),
+            ),
+            onPressed: _confirmSignOut,
+            icon: const Icon(Icons.logout_rounded),
+            label: Text(l.tr('signOut')),
+          ),
+          const SizedBox(height: AppSpacing.s),
+          TextButton(
+            onPressed: _confirmRemoveAccount,
+            child: Text(l.tr('authRemoveAccount'), style: const TextStyle(color: AppColors.textSecondary)),
+          ),
+          const SizedBox(height: AppSpacing.l),
+          Center(child: Text('Baalshravya · v1.0.0', style: AppTextStyles.bodySmall)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _changePin() async {
+    final l = AppLocalizations.of(context);
+    final current = TextEditingController();
+    final next = TextEditingController();
+    final confirm = TextEditingController();
     final formKey = GlobalKey<FormState>();
-    bool saving = false;
+    String? error;
+    var busy = false;
 
-    await showModalBottomSheet(
+    InputDecoration deco(String label) => InputDecoration(labelText: label, prefixIcon: const Icon(Icons.lock_outline_rounded));
+    final pinFormatters = [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)];
+
+    final changed = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-            ),
-            child: Form(
-              key: formKey,
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
+          child: Form(
+            key: formKey,
+            child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Center(
-                    child: Container(
-                      width: 36, height: 4,
-                      margin: const EdgeInsets.only(bottom: 16),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade300,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  Text('Edit Profile', style: AppTextStyles.h3),
-                  const SizedBox(height: 20),
+                  Text(l.tr('changePin'), style: AppTextStyles.h3),
+                  const SizedBox(height: AppSpacing.l),
                   TextFormField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Full Name',
-                      prefixIcon: Icon(Icons.person_outline),
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: (v) => v == null || v.trim().isEmpty ? 'Name required' : null,
-                    textCapitalization: TextCapitalization.words,
+                    controller: current,
+                    obscureText: true,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: pinFormatters,
+                    decoration: deco(l.tr('currentPin')),
+                    validator: (v) => (v ?? '').length != 6 ? l.tr('pinRequired') : null,
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: AppSpacing.m),
                   TextFormField(
-                    controller: phoneCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Phone Number',
-                      prefixIcon: Icon(Icons.phone_outlined),
-                      prefixText: '+91 ',
-                      border: OutlineInputBorder(),
-                    ),
-                    keyboardType: TextInputType.phone,
+                    controller: next,
+                    obscureText: true,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: pinFormatters,
+                    decoration: deco(l.tr('newPin')),
+                    validator: (v) {
+                      if ((v ?? '').length != 6) return l.tr('pinRequired');
+                      if (v == current.text) return l.tr('pinSameAsOld');
+                      if (RegExp(r'^(\d)\1{5}$').hasMatch(v!) || '0123456789'.contains(v) || '9876543210'.contains(v)) {
+                        return l.tr('pinTooSimple');
+                      }
+                      return null;
+                    },
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: AppSpacing.m),
                   TextFormField(
-                    controller: emailCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Email (optional)',
-                      prefixIcon: Icon(Icons.email_outlined),
-                      border: OutlineInputBorder(),
-                    ),
-                    keyboardType: TextInputType.emailAddress,
+                    controller: confirm,
+                    obscureText: true,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: pinFormatters,
+                    decoration: deco(l.tr('confirmPin')),
+                    validator: (v) => v != next.text ? l.tr('pinMismatch') : null,
                   ),
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: ElevatedButton(
-                      onPressed: saving
-                          ? null
-                          : () async {
-                              if (!formKey.currentState!.validate()) return;
-                              setModalState(() => saving = true);
-                              try {
-                                final updated = user.copyWith(
-                                  name: nameCtrl.text.trim(),
-                                  phone: phoneCtrl.text.trim(),
-                                  email: emailCtrl.text.trim().isEmpty
-                                      ? null
-                                      : emailCtrl.text.trim(),
+                  if (error != null) ...[
+                    const SizedBox(height: AppSpacing.m),
+                    NoticeBanner(level: NoticeLevel.error, message: l.tr(error!)),
+                  ],
+                  const SizedBox(height: AppSpacing.l),
+                  ElevatedButton(
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            if (!formKey.currentState!.validate()) return;
+                            setSheet(() {
+                              busy = true;
+                              error = null;
+                            });
+                            final err = await context.read<AshaProvider>().changePin(
+                                  currentPin: current.text,
+                                  newPin: next.text,
                                 );
-                                await firestore.saveUser(updated);
-                                if (ctx.mounted) Navigator.pop(ctx, true);
-                              } catch (e) {
-                                setModalState(() => saving = false);
-                                if (ctx.mounted) {
-                                  ScaffoldMessenger.of(ctx).showSnackBar(
-                                    SnackBar(content: Text('Save failed: $e'), backgroundColor: AppColors.error),
-                                  );
-                                }
-                              }
-                            },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: saving
-                          ? const SizedBox(width: 20, height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                          : const Text('Save Changes', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                    ),
+                            if (!ctx.mounted) return;
+                            if (err == null) {
+                              Navigator.pop(ctx, true);
+                            } else {
+                              setSheet(() {
+                                busy = false;
+                                error = err;
+                              });
+                            }
+                          },
+                    child: busy
+                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+                        : Text(l.tr('changePin')),
                   ),
                 ],
               ),
@@ -145,458 +278,257 @@ class ProfileScreen extends StatelessWidget {
         ),
       ),
     );
+    if (changed == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.tr('pinChanged'))));
+    }
+    for (final c in [current, next, confirm]) {
+      c.dispose();
+    }
   }
 
-  // ── Language Picker ───────────────────────────────────────────────────────────
+  Future<void> _chooseLanguage() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (_) => const SafeArea(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.only(bottom: AppSpacing.l),
+          child: LanguageSelectorList(),
+        ),
+      ),
+    );
+  }
 
-  static Future<void> _showLanguagePicker(BuildContext context) async {
-    const langs = {
-      'en': 'English',
-      'hi': 'हिन्दी (Hindi)',
-      'mr': 'मराठी (Marathi)',
-      'kn': 'ಕನ್ನಡ (Kannada)',
-    };
-    final prefs = await SharedPreferences.getInstance();
-    final currentLang = prefs.getString('lang') ?? 'en';
-
-    if (!context.mounted) return;
-    await showDialog(
+  Future<void> _showInfo(String title, List<String> paragraphs) {
+    return showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Language / भाषा'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: langs.entries.map((e) => RadioListTile<String>(
-            value: e.key,
-            // ignore: deprecated_member_use
-            groupValue: currentLang,
-            title: Text(e.value),
-            // ignore: deprecated_member_use
-            onChanged: (v) async {
-              if (v != null) {
-                await prefs.setString('lang', v);
-                if (ctx.mounted) {
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Language saved. Restart the app to apply.'), duration: Duration(seconds: 3)),
-                  );
-                }
-              }
-            },
-          )).toList(),
-        ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel'))],
-      ),
-    );
-  }
-
-  // ── Notifications Toggle ───────────────────────────────────────────────────────
-
-  static Future<void> _showNotificationsDialog(BuildContext context) async {
-    final prefs = await SharedPreferences.getInstance();
-    bool notifEnabled = prefs.getBool('notifications_enabled') ?? true;
-    bool reminderEnabled = prefs.getBool('notifications_reminder') ?? true;
-
-    if (!context.mounted) return;
-    await showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Notification Settings'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SwitchListTile(
-                value: notifEnabled,
-                title: const Text('Push Notifications'),
-                subtitle: const Text('Screening alerts & updates'),
-                onChanged: (v) async {
-                  setDialogState(() => notifEnabled = v);
-                  await prefs.setBool('notifications_enabled', v);
-                },
-              ),
-              SwitchListTile(
-                value: reminderEnabled,
-                title: const Text('Follow-up Reminders'),
-                subtitle: const Text('Reminders for upcoming screenings'),
-                onChanged: (v) async {
-                  setDialogState(() => reminderEnabled = v);
-                  await prefs.setBool('notifications_reminder', v);
-                },
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Done'),
-            )
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ── Privacy & Security ────────────────────────────────────────────────────────
-
-  static void _showPrivacyDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Privacy & Security'),
-        content: const SingleChildScrollView(
+        title: Text(title),
+        content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Data Storage', style: TextStyle(fontWeight: FontWeight.bold)),
-              SizedBox(height: 6),
-              Text('All infant data is stored securely in Firebase Firestore with end-to-end encryption. Data is never shared with third parties.'),
-              SizedBox(height: 14),
-              Text('Recording Policy', style: TextStyle(fontWeight: FontWeight.bold)),
-              SizedBox(height: 6),
-              Text('BOA test videos are stored locally on your device under Documents/BaalshravyaVideos/ and optionally uploaded to Firebase Storage for ML training. You can delete local recordings at any time.'),
-              SizedBox(height: 14),
-              Text('Account Deletion', style: TextStyle(fontWeight: FontWeight.bold)),
-              SizedBox(height: 6),
-              Text('To delete your account and all associated data, contact support at baalshravya@jnmc.in.'),
+              for (final p in paragraphs)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.m),
+                  child: Text(p, style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textPrimary)),
+                ),
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(AppLocalizations.of(ctx).tr('close')),
+          ),
         ],
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final parent = context.watch<ParentProvider>().parent;
-    final babyProvider = context.watch<BabyProvider>();
-    final babies = babyProvider.babies;
-    final authProvider = context.read<AuthProvider>();
-    final firestoreService = authProvider.firestoreService;
-    final currentUser = authProvider.currentUserProfile;
-
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: Text(l10n.accountSettings, style: AppTextStyles.h3),
-        elevation: 0,
-        backgroundColor: Colors.transparent,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(AppSpacing.l),
-        child: Column(
-          children: [
-            // ── Parent Header ─────────────────────────────────────────────────
-            _buildParentHeader(context, parent, currentUser, firestoreService, l10n),
-            const SizedBox(height: AppSpacing.xl),
-
-            // ── Baby Profiles ─────────────────────────────────────────────────
-            _buildBabyList(context, babies, l10n),
-            const SizedBox(height: AppSpacing.xl),
-
-            // ── App Settings ──────────────────────────────────────────────────
-            _buildSettingsSection(context, authProvider, l10n),
-            const SizedBox(height: AppSpacing.xxxxl),
-          ],
-        ),
+  Future<void> _confirmSignOut() async {
+    final l = AppLocalizations.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.tr('signOutQ')),
+        content: Text(l.tr('signOutBody')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.cancel)),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l.tr('signOut')),
+          ),
+        ],
       ),
     );
+    if (ok == true && mounted) {
+      await context.read<AppProvider>().signOut();
+    }
   }
 
-  Widget _buildParentHeader(
-    BuildContext context,
-    parent,
-    AppUser? currentUser,
-    AppFirestoreService firestoreService,
-    AppLocalizations l10n,
-  ) {
-    final displayName = currentUser?.name.isNotEmpty == true
-        ? currentUser!.name
-        : (parent?.name ?? l10n.guardian);
-    final displayPhone = currentUser?.phone ?? parent?.phone ?? l10n.noPhoneLinked;
-    final displayEmail = currentUser?.email ?? parent?.email ?? l10n.noEmailLinked;
-
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.l),
-      decoration: BoxDecoration(
-        gradient: AppColors.primaryGradient,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusXL),
-        boxShadow: AppColors.softShadow,
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 30,
-            backgroundColor: Colors.white.withValues(alpha: 0.2),
-            child: Text(
-              displayName.isNotEmpty ? displayName[0].toUpperCase() : 'P',
-              style: AppTextStyles.h2.copyWith(color: Colors.white),
-            ),
+  /// Full sign-out for a shared phone: signing in again needs internet.
+  Future<void> _confirmRemoveAccount() async {
+    final l = AppLocalizations.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.tr('authRemoveQ')),
+        content: Text(l.tr('authRemoveBody')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.cancel)),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l.tr('authRemove')),
           ),
-          const SizedBox(width: AppSpacing.l),
-          Expanded(
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final auth = context.read<AuthProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final removed = await context.read<AppProvider>().removeAccount();
+    if (!removed) messenger.showSnackBar(SnackBar(content: Text(auth.errorTextIn(l) ?? '')));
+  }
+
+  Future<void> _editProfile(AppUser user, bool isAsha) async {
+    final l = AppLocalizations.of(context);
+    final name = TextEditingController(text: user.name);
+    final phone = TextEditingController(text: user.phone.replaceFirst('+91', ''));
+    final email = TextEditingController(text: user.email ?? '');
+    final emergency = TextEditingController(text: user.emergencyContact ?? '');
+    final hospital = TextEditingController(text: user.preferredHospital ?? '');
+    final formKey = GlobalKey<FormState>();
+
+    final save = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
+        child: Form(
+          key: formKey,
+          child: SingleChildScrollView(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(displayName,
-                    style: AppTextStyles.h3.copyWith(color: Colors.white),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
-                Text(displayPhone,
-                    style: AppTextStyles.bodyMedium
-                        .copyWith(color: Colors.white.withValues(alpha: 0.9))),
-                Text(displayEmail,
-                    style: AppTextStyles.caption
-                        .copyWith(color: Colors.white.withValues(alpha: 0.7))),
+                Text(l.tr('editProfileTitle'), style: AppTextStyles.h3),
+                const SizedBox(height: AppSpacing.l),
+                TextFormField(
+                  controller: name,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: InputDecoration(labelText: l.tr('fullName'), prefixIcon: const Icon(Icons.person_outline)),
+                  validator: (v) => (v ?? '').trim().isEmpty ? l.tr('fieldRequiredShort') : null,
+                ),
+                const SizedBox(height: AppSpacing.m),
+                TextFormField(
+                  controller: phone,
+                  keyboardType: TextInputType.phone,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
+                  decoration: InputDecoration(
+                    labelText: l.tr('mobileNumber'),
+                    prefixText: '+91 ',
+                    prefixIcon: const Icon(Icons.phone_outlined),
+                  ),
+                  validator: (v) => RegExp(r'^[6-9]\d{9}$').hasMatch((v ?? '').trim()) ? null : l.tr('invalidPhone10'),
+                ),
+                const SizedBox(height: AppSpacing.m),
+                TextFormField(
+                  controller: email,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: InputDecoration(labelText: l.tr('emailOptionalLabel'), prefixIcon: const Icon(Icons.email_outlined)),
+                ),
+                if (!isAsha) ...[
+                  const SizedBox(height: AppSpacing.m),
+                  TextFormField(
+                    controller: emergency,
+                    keyboardType: TextInputType.phone,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
+                    decoration: InputDecoration(labelText: l.emergencyContact, prefixIcon: const Icon(Icons.contact_phone_outlined)),
+                  ),
+                  const SizedBox(height: AppSpacing.m),
+                  TextFormField(
+                    controller: hospital,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: InputDecoration(labelText: l.preferredHospital, prefixIcon: const Icon(Icons.local_hospital_outlined)),
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.l),
+                ElevatedButton(
+                  onPressed: () {
+                    if (formKey.currentState!.validate()) Navigator.pop(ctx, true);
+                  },
+                  child: Text(l.tr('saveChanges')),
+                ),
               ],
             ),
           ),
-          IconButton(
-            icon: const Icon(Icons.edit_outlined, color: Colors.white),
-            tooltip: 'Edit Profile',
-            onPressed: () => _showEditProfileSheet(context, currentUser, firestoreService),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBabyList(
-      BuildContext context, List<Child> babies, AppLocalizations l10n) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(l10n.childProfiles,
-                style: AppTextStyles.subheading1
-                    .copyWith(fontWeight: FontWeight.bold)),
-            TextButton.icon(
-              onPressed: () => context.push(RouteConstants.babyProfile),
-              icon: const Icon(Icons.add, size: 18),
-              label: Text(l10n.addNew),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.s),
-        if (babies.isEmpty)
-          _EmptyChildren(l10n: l10n)
-        else
-          ...babies.asMap().entries
-              .map((e) => _buildBabyCard(context, e.value, e.key, l10n)),
-      ],
-    );
-  }
-
-  Widget _buildBabyCard(
-      BuildContext context, Child baby, int index, AppLocalizations l10n) {
-    return AppCard(
-      margin: const EdgeInsets.only(bottom: AppSpacing.m),
-      padding: EdgeInsets.zero,
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.l, vertical: AppSpacing.s),
-        leading: Container(
-          width: 44,
-          height: 44,
-          decoration: const BoxDecoration(
-            color: AppColors.primaryLight,
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(Icons.child_care_rounded, color: AppColors.primary),
-        ),
-        title: Text(baby.name,
-            style: AppTextStyles.subheading2.copyWith(fontWeight: FontWeight.bold)),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.ageMonths(baby.ageMonths), style: AppTextStyles.caption),
-            // ── Human-readable child ID with copy button ──────────────────
-            if (baby.childCode != null)
-              Row(
-                children: [
-                  Container(
-                    margin: const EdgeInsets.only(top: 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: AppColors.primary.withValues(alpha: 0.25)),
-                    ),
-                    child: Text(
-                      baby.childCode!,
-                      style: AppTextStyles.caption.copyWith(
-                        color: AppColors.primary,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.5,
-                        fontFamily: 'monospace',
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.copy_rounded, size: 14),
-                    color: AppColors.primary,
-                    padding: const EdgeInsets.only(left: 6),
-                    constraints: const BoxConstraints(),
-                    tooltip: 'Copy Child ID',
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: baby.childCode!));
-                      HapticFeedback.lightImpact();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('ID copied: ${baby.childCode}'),
-                          duration: const Duration(seconds: 2),
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ),
-          ],
-        ),
-        trailing: const Icon(Icons.chevron_right_rounded),
-        onTap: () => context.push(
-          RouteConstants.childDetail,
-          extra: {'childId': baby.childId, 'index': index},
         ),
       ),
     );
-  }
 
-  Widget _buildSettingsSection(
-      BuildContext context, AuthProvider auth, AppLocalizations l10n) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(l10n.appSettingsLabel,
-            style:
-                AppTextStyles.subheading1.copyWith(fontWeight: FontWeight.bold)),
-        const SizedBox(height: AppSpacing.s),
-        AppCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              _buildSettingTile(
-                Icons.language_rounded,
-                l10n.languagePreference,
-                l10n.changeAppLanguage,
-                onTap: () => _showLanguagePicker(context),
-              ),
-              const Divider(height: 1),
-              _buildSettingTile(
-                Icons.notifications_outlined,
-                l10n.notifications,
-                l10n.manageAlerts,
-                onTap: () => _showNotificationsDialog(context),
-              ),
-              const Divider(height: 1),
-              _buildSettingTile(
-                Icons.security_rounded,
-                l10n.privacySecurity,
-                l10n.manageData,
-                onTap: () => _showPrivacyDialog(context),
-              ),
-              const Divider(height: 1),
-              _buildSettingTile(
-                Icons.logout_rounded,
-                l10n.logout,
-                l10n.signOutAccount,
-                color: AppColors.error,
-                onTap: () async {
-                  final confirmed = await showDialog<bool>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      title: const Text('Sign Out?'),
-                      content: const Text('You will be signed out of your account.'),
-                      actions: [
-                        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx, true),
-                          style: TextButton.styleFrom(foregroundColor: AppColors.error),
-                          child: const Text('Sign Out'),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (confirmed == true) {
-                    await auth.logout();
-                    if (context.mounted) context.go(RouteConstants.roleSelection);
-                  }
-                },
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSettingTile(
-    IconData icon,
-    String title,
-    String subtitle, {
-    Color? color,
-    VoidCallback? onTap,
-  }) {
-    return ListTile(
-      leading: Container(
-        width: 38,
-        height: 38,
-        decoration: BoxDecoration(
-          color: (color ?? AppColors.primary).withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(icon, color: color ?? AppColors.primary, size: 20),
-      ),
-      title: Text(title,
-          style: AppTextStyles.bodyLarge
-              .copyWith(color: color, fontWeight: FontWeight.w600)),
-      subtitle: Text(subtitle, style: AppTextStyles.caption),
-      trailing: Icon(Icons.chevron_right_rounded,
-          size: 20, color: color ?? AppColors.textSecondary),
-      onTap: onTap,
-    );
+    if (save == true && mounted) {
+      final updated = user.copyWith(
+        name: name.text.trim(),
+        phone: phone.text.trim(),
+        email: email.text.trim().isEmpty ? null : email.text.trim(),
+        emergencyContact: isAsha ? null : emergency.text.trim(),
+        preferredHospital: isAsha ? null : hospital.text.trim(),
+      );
+      if (isAsha) {
+        await context.read<AppFirestoreService>().saveUser(updated);
+        if (mounted) context.read<AshaProvider>().attach(updated);
+      } else {
+        await context.read<ParentProvider>().saveParent(updated);
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.tr('profileSaved'))));
+      }
+    }
+    for (final c in [name, phone, email, emergency, hospital]) {
+      c.dispose();
+    }
   }
 }
 
-// ── Empty State ───────────────────────────────────────────────────────────────
+class _AccountCard extends StatelessWidget {
+  final AppUser? user;
+  final bool isAsha;
+  final VoidCallback? onEdit;
 
-class _EmptyChildren extends StatelessWidget {
-  final AppLocalizations l10n;
-  const _EmptyChildren({required this.l10n});
+  const _AccountCard({required this.user, required this.isAsha, required this.onEdit});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xl),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusL),
-        border: Border.all(color: AppColors.border),
-      ),
+    final l = AppLocalizations.of(context);
+    final u = user;
+    return ClinicalCard(
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.child_care_rounded, size: 48, color: AppColors.primary.withValues(alpha: 0.4)),
-          const SizedBox(height: AppSpacing.s),
-          Text(
-            l10n.noChildrenYet,
-            style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary),
+          Row(
+            children: [
+              ChildAvatar(name: u?.name ?? '?', size: 56),
+              const SizedBox(width: AppSpacing.m),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(u?.name.isNotEmpty == true ? u!.name : '—', style: AppTextStyles.h3),
+                    const SizedBox(height: 2),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: isAsha ? AppColors.secondaryLight : AppColors.primaryLight,
+                        borderRadius: BorderRadius.circular(AppSpacing.radiusS),
+                      ),
+                      child: Text(
+                        isAsha ? l.tr('roleAshaShort') : l.tr('roleParentShort'),
+                        style: AppTextStyles.caption.copyWith(color: isAsha ? AppColors.secondaryDark : AppColors.primaryDark),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (onEdit != null)
+                IconButton(
+                  tooltip: l.tr('editDetails'),
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: onEdit,
+                ),
+            ],
           ),
-          const SizedBox(height: AppSpacing.s),
-          TextButton.icon(
-            onPressed: () => context.push(RouteConstants.babyProfile),
-            icon: const Icon(Icons.add, size: 16),
-            label: const Text('Add Child Profile'),
-          ),
+          const Divider(height: AppSpacing.xl),
+          if (isAsha && (u?.ashaId ?? '').isNotEmpty)
+            InfoRow(icon: Icons.badge_outlined, label: l.tr('ashaIdLabel'), value: u!.ashaId!),
+          InfoRow(icon: Icons.phone_outlined, label: l.tr('phone'), value: (u?.phone ?? '').isEmpty ? '—' : u!.phone),
+          if ((u?.email ?? '').isNotEmpty) InfoRow(icon: Icons.email_outlined, label: l.tr('email'), value: u!.email!),
+          if (isAsha && (u?.phc ?? '').isNotEmpty) InfoRow(icon: Icons.local_hospital_outlined, label: l.tr('phcLabel'), value: u!.phc!),
+          if (isAsha && (u?.village ?? '').isNotEmpty) InfoRow(icon: Icons.location_on_outlined, label: l.tr('village'), value: u!.village!),
+          if (!isAsha && (u?.preferredHospital ?? '').isNotEmpty)
+            InfoRow(icon: Icons.local_hospital_outlined, label: l.preferredHospital, value: u!.preferredHospital!),
         ],
       ),
     );

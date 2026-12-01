@@ -1,0 +1,9 @@
+# Never upload secrets or local build output to the hosting platform.
+# Environment variables are set in the Vercel project settings instead.
+.env*
+!.env.local.example
+node_modules
+.next
+tsconfig.tsbuildinfo
+# Local admin tool (creates accounts from this PC only)
+create-user.mjs

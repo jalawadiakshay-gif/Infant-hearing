@@ -2,20 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_text_styles.dart';
-import '../../../core/constants/app_strings.dart';
-import '../../../core/constants/route_constants.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/utils/extensions.dart';
 import '../../../shared/widgets/app_text_field.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../core/providers/app_provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/password_field.dart';
 import '../widgets/auth_header.dart';
 
+/// Parent sign-up. Works without internet too, on a phone that has been
+/// online once: the account is saved on the phone and set up online later.
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
 
@@ -50,8 +52,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
+  bool get _phoneValid => RegExp(r'^\d{10}$').hasMatch(_phoneController.text.trim());
+
   Future<void> _onRegister() async {
     if (!_formKey.currentState!.validate()) return;
+    final l = AppLocalizations.of(context);
 
     final provider = context.read<AuthProvider>();
     final success = await provider.register(
@@ -64,19 +69,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!mounted) return;
 
     if (success) {
-      context.showSnackBar('Account created! Please sign in.');
-      context.go(RouteConstants.phoneLogin);
+      context.showSnackBar(l.tr(provider.registeredOffline ? 'authOfflineCreated' : 'registerDone'));
+      // Already signed in: load the session; the router opens the next step.
+      await context.read<AppProvider>().initializeApp();
     } else {
-      context.showSnackBar(
-        provider.errorMessage ?? 'Registration failed.',
-        isError: true,
-      );
+      context.showSnackBar(provider.errorTextIn(l) ?? l.tr('registerFailed'), isError: true);
     }
   }
 
   Future<void> _onRegisterWithGoogle() async {
-    if (_phoneController.text.trim().isEmpty || _phoneController.text.trim().length < 10) {
-      context.showSnackBar('Please enter your 10-digit phone number in the field below first.', isError: true);
+    final l = AppLocalizations.of(context);
+    if (!_phoneValid) {
+      context.showSnackBar(l.tr('registerPhoneFirst'), isError: true);
       FocusScope.of(context).requestFocus(_phoneFocus);
       return;
     }
@@ -89,18 +93,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!mounted) return;
 
     if (success) {
-      context.showSnackBar('Google account registered! Please sign in.');
-      context.go(RouteConstants.phoneLogin);
-    } else {
-      context.showSnackBar(
-        provider.errorMessage ?? 'Google registration failed.',
-        isError: true,
-      );
+      context.showSnackBar(l.tr('registerGoogleDone'));
+      await context.read<AppProvider>().initializeApp();
+    } else if (provider.status == AuthStatus.error) {
+      context.showSnackBar(provider.errorTextIn(l) ?? l.tr('registerGoogleFailed'), isError: true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final isLoading = context.select<AuthProvider, bool>(
       (p) => p.status == AuthStatus.loading,
     );
@@ -123,15 +125,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 const SizedBox(height: AppSpacing.m),
                 const AuthBrand(),
                 const SizedBox(height: AppSpacing.xxxl),
-                Text(
-                  'Create your\naccount',
-                  style: AppTextStyles.h1.copyWith(fontSize: 32),
-                ),
+                Text(l.tr('registerTitle'), style: AppTextStyles.h1.copyWith(fontSize: 30)),
                 const SizedBox(height: AppSpacing.xs),
-                Text(
-                  'Register to start the hearing screening for your baby.',
-                  style: AppTextStyles.bodyMedium,
-                ),
+                Text(l.tr('registerSubtitle'), style: AppTextStyles.bodyMedium),
 
                 const SizedBox(height: AppSpacing.xxl),
                 SizedBox(
@@ -146,7 +142,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     ),
                     icon: const Icon(Icons.g_mobiledata_rounded, size: 32, color: Colors.blue),
                     label: Text(
-                      'Register with Google',
+                      l.tr('registerWithGoogle'),
                       style: AppTextStyles.button.copyWith(color: AppColors.textPrimary),
                     ),
                   ),
@@ -154,8 +150,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 const SizedBox(height: 4),
                 Center(
                   child: Text(
-                    '(Type phone number below first)',
-                    style: AppTextStyles.caption.copyWith(color: AppColors.textSecondary, fontSize: 11),
+                    l.tr('registerGoogleHint'),
+                    textAlign: TextAlign.center,
+                    style: AppTextStyles.caption.copyWith(color: AppColors.textSecondary),
                   ),
                 ),
                 const SizedBox(height: AppSpacing.l),
@@ -164,45 +161,48 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     const Expanded(child: Divider()),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
-                      child: Text('or register with email', style: AppTextStyles.caption),
+                      child: Text(l.tr('registerOrEmail'), style: AppTextStyles.caption),
                     ),
                     const Expanded(child: Divider()),
                   ],
                 ),
                 const SizedBox(height: AppSpacing.l),
 
-                _buildSectionLabel('PERSONAL INFORMATION'),
+                _buildSectionLabel(l.tr('registerPersonal')),
                 const SizedBox(height: AppSpacing.s),
                 AppCard(
                   child: Column(
                     children: [
                       AppTextField(
                         controller: _nameController,
-                        label: AppStrings.fullName,
+                        label: l.tr('fullName'),
                         prefixIcon: Icons.person_outline_rounded,
                         textCapitalization: TextCapitalization.words,
-                        validator: (v) => Validators.required(v, fieldName: 'Full name'),
+                        validator: (v) => (v == null || v.trim().isEmpty) ? l.tr('fieldRequired') : null,
                         onFieldSubmitted: (_) => FocusScope.of(context).requestFocus(_emailFocus),
                       ),
                       const SizedBox(height: AppSpacing.m),
                       AppTextField(
                         controller: _emailController,
-                        label: AppStrings.email,
+                        label: l.tr('emailAddress'),
                         prefixIcon: Icons.mail_outline_rounded,
                         keyboardType: TextInputType.emailAddress,
-                        validator: Validators.email,
+                        validator: (v) => Validators.email(v) == null ? null : l.tr('valEmail'),
                         focusNode: _emailFocus,
                         onFieldSubmitted: (_) => FocusScope.of(context).requestFocus(_phoneFocus),
                       ),
                       const SizedBox(height: AppSpacing.m),
                       AppTextField(
                         controller: _phoneController,
-                        label: AppStrings.phoneNumber,
+                        label: l.tr('mobileNumber'),
                         prefixIcon: Icons.phone_outlined,
                         keyboardType: TextInputType.phone,
-                        validator: Validators.phone,
+                        validator: (_) => _phoneValid ? null : l.tr('invalidPhone10'),
                         focusNode: _phoneFocus,
-                        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d\s\+\-]'))],
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(10),
+                        ],
                         onFieldSubmitted: (_) => FocusScope.of(context).requestFocus(_passwordFocus),
                       ),
                     ],
@@ -211,22 +211,23 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                 const SizedBox(height: AppSpacing.l),
 
-                _buildSectionLabel('SECURITY'),
+                _buildSectionLabel(l.tr('registerSecurity')),
                 const SizedBox(height: AppSpacing.s),
                 AppCard(
                   child: Column(
                     children: [
                       PasswordField(
                         controller: _passwordController,
-                        label: AppStrings.password,
-                        validator: Validators.password,
+                        label: l.tr('password'),
+                        validator: (v) => Validators.password(v) == null ? null : l.tr('valPassword'),
                         onFieldSubmitted: (_) => FocusScope.of(context).requestFocus(_confirmFocus),
                       ),
                       const SizedBox(height: AppSpacing.m),
                       PasswordField(
                         controller: _confirmPasswordController,
-                        label: AppStrings.confirmPassword,
-                        validator: (v) => Validators.confirmPassword(v, _passwordController.text),
+                        label: l.tr('confirmPassword'),
+                        validator: (v) =>
+                            Validators.confirmPassword(v, _passwordController.text) == null ? null : l.tr('valPasswordMatch'),
                         textInputAction: TextInputAction.done,
                         onFieldSubmitted: (_) => _onRegister(),
                       ),
@@ -237,20 +238,20 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 const SizedBox(height: AppSpacing.s),
                 Padding(
                   padding: const EdgeInsets.only(left: AppSpacing.s),
-                  child: Text('• Minimum 8 characters required', style: AppTextStyles.caption),
+                  child: Text('• ${l.tr('registerPasswordRule')}', style: AppTextStyles.caption),
                 ),
 
                 const SizedBox(height: AppSpacing.xxxl),
                 AppPrimaryButton(
-                  label: AppStrings.createAccount,
+                  label: l.tr('createAccount'),
                   onPressed: _onRegister,
                   isLoading: isLoading,
                 ),
 
                 const SizedBox(height: AppSpacing.l),
                 AppTextButton(
-                  prefix: "${AppStrings.alreadyHaveAccount} ",
-                  label: AppStrings.signIn,
+                  prefix: '${l.tr('alreadyHaveAccount')} ',
+                  label: l.tr('signIn'),
                   onPressed: context.pop,
                 ),
 
@@ -267,7 +268,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return Padding(
       padding: const EdgeInsets.only(left: AppSpacing.s),
       child: Text(
-        label,
+        label.toUpperCase(),
         style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.bold, color: AppColors.primary),
       ),
     );

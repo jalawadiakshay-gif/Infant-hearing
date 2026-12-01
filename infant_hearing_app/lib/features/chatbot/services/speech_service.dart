@@ -1,56 +1,84 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 enum SttStatus { idle, listening, done, error, unavailable }
 
+/// Voice input for the chatbot.
+///
+/// Speech recognition is set up on the first tap of the mic, because setting
+/// it up makes Android ask for the microphone. Never call [initialize] at app
+/// launch: the question would appear before the first screen with no reason
+/// given, and a "Don't allow" there switched voice input off.
 class SpeechService extends ChangeNotifier {
-  final SpeechToText _stt = SpeechToText();
+  SpeechService({SpeechToText? speechToText}) : _stt = speechToText ?? SpeechToText();
+
+  final SpeechToText _stt;
 
   SttStatus _status = SttStatus.idle;
   String _lastWords = '';
   String _errorMessage = '';
-  bool _available = false;
+  bool _ready = false;
+  bool _unsupported = false;
+  Future<bool>? _settingUp;
 
   SttStatus get status => _status;
   String get lastWords => _lastWords;
   String get errorMessage => _errorMessage;
-  bool get isAvailable => _available;
+
+  /// Whether to show the mic button: true until the phone turns out to have
+  /// no speech recognition at all. A refused microphone keeps the button, so
+  /// the user can try again.
+  bool get isAvailable => !_unsupported;
   bool get isListening => _status == SttStatus.listening;
 
   // ── Init ─────────────────────────────────────────────────────────────────
-  Future<void> initialize() async {
+  /// Sets up speech recognition (the first time, Android asks for the
+  /// microphone). Returns whether voice input can be used now. Calls made
+  /// while one is running share it, so a double tap asks only once.
+  Future<bool> initialize() {
+    if (_ready) return Future.value(true);
+    return _settingUp ??= _setUp().whenComplete(() => _settingUp = null);
+  }
+
+  Future<bool> _setUp() async {
     try {
-      _available = await _stt.initialize(
+      _ready = await _stt.initialize(
         onError: _onError,
         onStatus: _onStatus,
         debugLogging: kDebugMode,
       );
-      if (!_available) {
+      if (!_ready) {
         _status = SttStatus.unavailable;
-        _errorMessage = 'Speech recognition not available on this device.';
+        _errorMessage = 'Microphone permission not given.';
       }
+    } on PlatformException catch (e) {
+      _ready = false;
+      // Only a missing recogniser is permanent; anything else may work next time.
+      if (e.code == 'recognizerNotAvailable') _unsupported = true;
+      _status = SttStatus.unavailable;
+      _errorMessage = e.message ?? e.code;
     } catch (e) {
-      _available = false;
+      _ready = false;
       _status = SttStatus.unavailable;
       _errorMessage = e.toString();
     }
     notifyListeners();
+    return _ready;
   }
 
   // ── Listen ───────────────────────────────────────────────────────────────
-  Future<void> startListening({
+  /// Starts listening, setting speech up first if needed. Returns false when
+  /// voice input can't be used (microphone refused or no speech recognition).
+  Future<bool> startListening({
     required String sttLocale,
     required void Function(String words, bool isFinal) onResult,
     Duration listenFor = const Duration(seconds: 30),
     Duration pauseFor = const Duration(seconds: 3),
   }) async {
-    if (!_available) {
-      _status = SttStatus.unavailable;
-      notifyListeners();
-      return;
-    }
+    if (!await initialize()) return false;
     if (_stt.isListening) await stopListening();
 
     _lastWords = '';
@@ -73,6 +101,7 @@ class SpeechService extends ChangeNotifier {
         partialResults: true,
       ),
     );
+    return true;
   }
 
   Future<void> stopListening() async {

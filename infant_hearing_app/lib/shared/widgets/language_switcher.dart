@@ -48,6 +48,47 @@ class LanguageSelectorList extends StatelessWidget {
   }
 }
 
+/// The four languages, each written in its own script, so anyone can find
+/// theirs on the first screen. English is selected until the user changes it.
+class LanguageChips extends StatelessWidget {
+  const LanguageChips({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final current = context.watch<LanguageProvider>().language;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const Icon(Icons.translate_rounded, size: 20, color: AppColors.textSecondary),
+        const SizedBox(width: AppSpacing.s),
+        Flexible(
+          child: Wrap(
+            spacing: AppSpacing.s,
+            runSpacing: AppSpacing.s,
+            children: [
+              for (final lang in AppLanguage.values)
+                ChoiceChip(
+                  label: Text(lang.nativeName),
+                  selected: lang == current,
+                  showCheckmark: false,
+                  selectedColor: AppColors.primaryLight,
+                  labelStyle: AppTextStyles.bodyMedium.copyWith(
+                    color: lang == current ? AppColors.primary : AppColors.textPrimary,
+                    fontWeight: lang == current ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                  side: BorderSide(color: lang == current ? AppColors.primary : AppColors.border),
+                  onSelected: (_) {
+                    if (lang != current) _applyLanguage(context, lang);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class LanguagePopupButton extends StatelessWidget {
   final Color? color;
   const LanguagePopupButton({super.key, this.color});

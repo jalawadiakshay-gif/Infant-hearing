@@ -21,17 +21,35 @@ class AppLocalizations {
     Locale('mr'),
   ];
 
+  /// Loads English first and overlays the selected language, so a string
+  /// that has not been translated yet falls back to English instead of
+  /// showing its raw key to the user.
   Future<bool> load() async {
-    final raw = await rootBundle.loadString(
-      'lib/core/localization/l10n/app_${locale.languageCode}.arb',
-    );
-    final map = json.decode(raw) as Map<String, dynamic>;
-    _strings = map.map((k, v) => MapEntry(k, v.toString()))
-      ..removeWhere((k, _) => k.startsWith('@'));
+    Future<Map<String, String>> read(String code) async {
+      final raw = await rootBundle.loadString(
+        'lib/core/localization/l10n/app_$code.arb',
+      );
+      final map = json.decode(raw) as Map<String, dynamic>;
+      return map.map((k, v) => MapEntry(k, v.toString()))
+        ..removeWhere((k, _) => k.startsWith('@'));
+    }
+
+    final english = await read('en');
+    _strings = locale.languageCode == 'en'
+        ? english
+        : {...english, ...await read(locale.languageCode)};
     return true;
   }
 
   String _t(String key) => _strings[key] ?? key;
+
+  /// Looks up any key from the ARB files (used by newer screens).
+  /// `{placeholders}` are replaced from [args].
+  String tr(String key, [Map<String, Object?> args = const {}]) {
+    var s = _strings[key] ?? key;
+    args.forEach((k, v) => s = s.replaceAll('{$k}', '${v ?? ''}'));
+    return s;
+  }
 
   // ── App-wide ─────────────────────────────────────────────────────────────
   String get appName          => _t('appName');
@@ -165,12 +183,6 @@ class AppLocalizations {
   String get chatbotWelcome      => _t('chatbotWelcome');
   String get chatbotWelcomeSub   => _t('chatbotWelcomeSub');
   String get chatbotClearConfirm => _t('chatbotClearConfirm');
-
-  // ── Chatbot quick-action labels ───────────────────────────────────────────
-  String get qaHearingMilestones => _t('qaHearingMilestones');
-  String get qaCheckSymptoms     => _t('qaCheckSymptoms');
-  String get qaBookScreening     => _t('qaBookScreening');
-  String get qaQuestionnaireHelp => _t('qaQuestionnaireHelp');
 
   // ── Report / Follow-up ───────────────────────────────────────────────────
   String get report          => _t('report');

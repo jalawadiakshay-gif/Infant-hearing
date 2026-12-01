@@ -1,61 +1,119 @@
 import 'package:camera/camera.dart';
 import '../../domain/boa_models.dart';
+import '../../domain/boa_protocol.dart';
+import '../../services/motion/boa_motion_engine.dart';
+
+/// Camera scene suitability for motion analysis.
+enum BoaSceneStatus {
+  unknown,
+  ok,
+  tooDark,
+  noContent, // lens covered / blank scene
+  unstable;  // phone is moving
+
+  String get label {
+    switch (this) {
+      case BoaSceneStatus.unknown:   return 'Checking camera…';
+      case BoaSceneStatus.ok:        return 'Camera view OK';
+      case BoaSceneStatus.tooDark:   return 'Too dark';
+      case BoaSceneStatus.noContent: return 'Lens covered?';
+      case BoaSceneStatus.unstable:  return 'Phone moving';
+    }
+  }
+}
+
+/// Snapshot of recent motion for the live movement meter.
+class LiveMotionSnapshot {
+  final List<MotionSample> samples;
+  final int nowMs;
+  final double? threshold;
+  final int? stimulusStartMs;
+  final int? stimulusEndMs;
+  final int? analysisEndMs;
+
+  const LiveMotionSnapshot({
+    this.samples = const [],
+    this.nowMs = 0,
+    this.threshold,
+    this.stimulusStartMs,
+    this.stimulusEndMs,
+    this.analysisEndMs,
+  });
+
+  static const span = 8000; // ms of history kept for the meter
+
+  /// Latest movement relative to the reaction threshold (1.0 = threshold),
+  /// or null before the camera has a baseline.
+  double? get level {
+    final t = threshold;
+    if (t == null || t <= 0 || samples.isEmpty) return null;
+    final s = samples.last;
+    if (!s.usable) return null;
+    return s.energy / t;
+  }
+}
+
+const _unset = Object();
 
 /// Immutable snapshot of the BOA test at any point in time.
 class BoaState {
   final BoaTestPhase phase;
+
+  /// Level of the sound playing now (or played last).
   final BoaDbLevel currentDbLevel;
+
+  /// The sound the level buttons play: the tone or the voice.
   final BoaFrequency currentFrequency;
   final List<BoaTrial> trials;
   final double playbackProgress;
   final BoaOutcome? outcome;
   final String? errorMessage;
 
-  // ── Camera & AI State ──────────────────────────────────────────────────────
+  // ── Camera / scene ─────────────────────────────────────────────────────────
   final bool isCameraInitialized;
   final CameraLensDirection lensDirection;
-  final bool isRecording;
-  final bool isAnalyzing;
-  final bool isCooldownActive;
-  final double aiConfidence;
-  final AiDetectionType aiDetection;
-  final ResponseStrength responseStrength;
+  final BoaSceneStatus sceneStatus;
+  final bool faceVisible;
 
-  // ── Production-grade additions ─────────────────────────────────────────────
-  final bool isBabyPresent;
-  final double presenceConfidence;
-  final bool manualPresenceOverride;
+  /// Analysis frames are actually arriving from the camera.
+  final bool aiAvailable;
+
+  /// The person confirmed the infant is inside the framing guide.
+  final bool infantFramed;
+
+  // ── Trial flow ─────────────────────────────────────────────────────────────
   final bool isCatchTrial;
+
+  /// No reaction to this many sounds in a row (a hint to check the baby).
   final int habituationCount;
-  final double baselineMotion;
-  final double noiseLevel;       // Env noise floor (0-100 scale)
-  final double testReliability;  // Calculated index (0-1.0)
-
-  /// Timestamp when stimulus playback began — used for temporal response window.
-  final DateTime? stimulusStartTime;
-
-  /// Current dB level text for display. Can override with temporary messages.
+  final int trialNumber;
   final String? statusOverride;
 
-  // ── Enhanced CV fields ─────────────────────────────────────────────────────
-  final double poseConfidence;
-  final List<AiDetectionType> detectedBehaviors;
-  final String? cvExplanation;
-  final int? responseLatencyMs;
+  /// Seconds before the next sound may play (the baby settles; this quiet
+  /// time is also the next sound's baseline).
+  final int settleSecondsLeft;
 
-  // ── NEW: UX + Recording fields ─────────────────────────────────────────────
+  /// The camera could not tell — the person must answer.
+  final bool needsAnswer;
 
-  /// Countdown in seconds during awaitingResponse phase (8 → 0).
-  final int remainingResponseSeconds;
+  /// Analysis of the sound just played.
+  final BoaTrialAnalysis? currentAnalysis;
+  final bool isAnalyzing;
 
-  /// The current clinical trial number (1-indexed, excludes catch trials).
-  final int trialNumber;
+  final LiveMotionSnapshot liveMotion;
 
-  /// Path to the locally saved video file for this session.
+  // ── Environment ────────────────────────────────────────────────────────────
+  /// Estimated ambient noise (dB SPL); null when the meter is unavailable.
+  final double? noiseLevel;
+  final String? noiseError;
+  final double testReliability;
+
+  // ── Session recording ──────────────────────────────────────────────────────
+  final bool isSessionRecording;
+  final int recordingMs;
   final String? localVideoPath;
-
-  /// Qualitative quality of the current CV frame pipeline.
-  final CvFrameQuality cvFrameQuality;
+  final int? videoDurationMs;
+  final String? videoError;
 
   const BoaState({
     this.phase = BoaTestPhase.idle,
@@ -67,154 +125,154 @@ class BoaState {
     this.errorMessage,
     this.isCameraInitialized = false,
     this.lensDirection = CameraLensDirection.back,
-    this.isRecording = false,
-    this.isAnalyzing = false,
-    this.isCooldownActive = false,
-    this.aiConfidence = 0.0,
-    this.aiDetection = AiDetectionType.none,
-    this.responseStrength = ResponseStrength.none,
-    this.isBabyPresent = false,
-    this.presenceConfidence = 0.0,
-    this.manualPresenceOverride = false,
+    this.sceneStatus = BoaSceneStatus.unknown,
+    this.faceVisible = false,
+    this.aiAvailable = false,
+    this.infantFramed = false,
     this.isCatchTrial = false,
     this.habituationCount = 0,
-    this.baselineMotion = 0.0,
-    this.noiseLevel = 0.0,
-    this.testReliability = 1.0,
-    this.stimulusStartTime,
-    this.statusOverride,
-    this.poseConfidence = 0.0,
-    this.detectedBehaviors = const [],
-    this.cvExplanation,
-    this.responseLatencyMs,
-    this.remainingResponseSeconds = 0,
     this.trialNumber = 0,
+    this.statusOverride,
+    this.settleSecondsLeft = 0,
+    this.needsAnswer = false,
+    this.currentAnalysis,
+    this.isAnalyzing = false,
+    this.liveMotion = const LiveMotionSnapshot(),
+    this.noiseLevel,
+    this.noiseError,
+    this.testReliability = 1.0,
+    this.isSessionRecording = false,
+    this.recordingMs = 0,
     this.localVideoPath,
-    this.cvFrameQuality = CvFrameQuality.unknown,
+    this.videoDurationMs,
+    this.videoError,
   });
 
+  /// Nullable fields accept an explicit `null` (to clear) via the sentinel.
   BoaState copyWith({
     BoaTestPhase? phase,
     BoaDbLevel? currentDbLevel,
     BoaFrequency? currentFrequency,
     List<BoaTrial>? trials,
     double? playbackProgress,
-    BoaOutcome? outcome,
-    String? errorMessage,
-    bool clearError = false,
+    Object? outcome = _unset,
+    Object? errorMessage = _unset,
     bool? isCameraInitialized,
     CameraLensDirection? lensDirection,
-    bool? isRecording,
-    bool? isAnalyzing,
-    bool? isCooldownActive,
-    double? aiConfidence,
-    AiDetectionType? aiDetection,
-    ResponseStrength? responseStrength,
-    bool? isBabyPresent,
-    double? presenceConfidence,
-    bool? manualPresenceOverride,
+    BoaSceneStatus? sceneStatus,
+    bool? faceVisible,
+    bool? aiAvailable,
+    bool? infantFramed,
     bool? isCatchTrial,
     int? habituationCount,
-    double? baselineMotion,
-    double? noiseLevel,
-    double? testReliability,
-    DateTime? stimulusStartTime,
-    bool clearStimulusTime = false,
-    String? statusOverride,
-    bool clearStatusOverride = false,
-    double? poseConfidence,
-    List<AiDetectionType>? detectedBehaviors,
-    String? cvExplanation,
-    bool clearCvExplanation = false,
-    int? responseLatencyMs,
-    int? remainingResponseSeconds,
     int? trialNumber,
-    String? localVideoPath,
-    CvFrameQuality? cvFrameQuality,
+    Object? statusOverride = _unset,
+    int? settleSecondsLeft,
+    bool? needsAnswer,
+    Object? currentAnalysis = _unset,
+    bool? isAnalyzing,
+    LiveMotionSnapshot? liveMotion,
+    Object? noiseLevel = _unset,
+    Object? noiseError = _unset,
+    double? testReliability,
+    bool? isSessionRecording,
+    int? recordingMs,
+    Object? localVideoPath = _unset,
+    Object? videoDurationMs = _unset,
+    Object? videoError = _unset,
   }) {
+    T? pick<T>(Object? v, T? current) => identical(v, _unset) ? current : v as T?;
     return BoaState(
       phase: phase ?? this.phase,
       currentDbLevel: currentDbLevel ?? this.currentDbLevel,
       currentFrequency: currentFrequency ?? this.currentFrequency,
       trials: trials ?? this.trials,
       playbackProgress: playbackProgress ?? this.playbackProgress,
-      outcome: outcome ?? this.outcome,
-      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      outcome: pick<BoaOutcome>(outcome, this.outcome),
+      errorMessage: pick<String>(errorMessage, this.errorMessage),
       isCameraInitialized: isCameraInitialized ?? this.isCameraInitialized,
       lensDirection: lensDirection ?? this.lensDirection,
-      isRecording: isRecording ?? this.isRecording,
-      isAnalyzing: isAnalyzing ?? this.isAnalyzing,
-      isCooldownActive: isCooldownActive ?? this.isCooldownActive,
-      aiConfidence: aiConfidence ?? this.aiConfidence,
-      aiDetection: aiDetection ?? this.aiDetection,
-      responseStrength: responseStrength ?? this.responseStrength,
-      isBabyPresent: isBabyPresent ?? this.isBabyPresent,
-      presenceConfidence: presenceConfidence ?? this.presenceConfidence,
-      manualPresenceOverride: manualPresenceOverride ?? this.manualPresenceOverride,
+      sceneStatus: sceneStatus ?? this.sceneStatus,
+      faceVisible: faceVisible ?? this.faceVisible,
+      aiAvailable: aiAvailable ?? this.aiAvailable,
+      infantFramed: infantFramed ?? this.infantFramed,
       isCatchTrial: isCatchTrial ?? this.isCatchTrial,
       habituationCount: habituationCount ?? this.habituationCount,
-      baselineMotion: baselineMotion ?? this.baselineMotion,
-      noiseLevel: noiseLevel ?? this.noiseLevel,
-      testReliability: testReliability ?? this.testReliability,
-      stimulusStartTime: clearStimulusTime ? null : (stimulusStartTime ?? this.stimulusStartTime),
-      statusOverride: clearStatusOverride ? null : (statusOverride ?? this.statusOverride),
-      poseConfidence: poseConfidence ?? this.poseConfidence,
-      detectedBehaviors: detectedBehaviors ?? this.detectedBehaviors,
-      cvExplanation: clearCvExplanation ? null : (cvExplanation ?? this.cvExplanation),
-      responseLatencyMs: responseLatencyMs ?? this.responseLatencyMs,
-      remainingResponseSeconds: remainingResponseSeconds ?? this.remainingResponseSeconds,
       trialNumber: trialNumber ?? this.trialNumber,
-      localVideoPath: localVideoPath ?? this.localVideoPath,
-      cvFrameQuality: cvFrameQuality ?? this.cvFrameQuality,
+      statusOverride: pick<String>(statusOverride, this.statusOverride),
+      settleSecondsLeft: settleSecondsLeft ?? this.settleSecondsLeft,
+      needsAnswer: needsAnswer ?? this.needsAnswer,
+      currentAnalysis: pick<BoaTrialAnalysis>(currentAnalysis, this.currentAnalysis),
+      isAnalyzing: isAnalyzing ?? this.isAnalyzing,
+      liveMotion: liveMotion ?? this.liveMotion,
+      noiseLevel: pick<double>(noiseLevel, this.noiseLevel),
+      noiseError: pick<String>(noiseError, this.noiseError),
+      testReliability: testReliability ?? this.testReliability,
+      isSessionRecording: isSessionRecording ?? this.isSessionRecording,
+      recordingMs: recordingMs ?? this.recordingMs,
+      localVideoPath: pick<String>(localVideoPath, this.localVideoPath),
+      videoDurationMs: pick<int>(videoDurationMs, this.videoDurationMs),
+      videoError: pick<String>(videoError, this.videoError),
     );
   }
 
   // ── Computed convenience getters ───────────────────────────────────────────
 
   bool get canRespond =>
-      phase == BoaTestPhase.awaitingResponse || phase == BoaTestPhase.playing;
+      phase == BoaTestPhase.awaitingResponse || phase == BoaTestPhase.playing ||
+      phase == BoaTestPhase.catchTrial;
 
-  bool get canStartTrial =>
-      (phase == BoaTestPhase.idle || phase == BoaTestPhase.infantDetection) &&
-      isCameraInitialized &&
-      !isRecording &&
-      !isCooldownActive &&
-      (isBabyPresent || manualPresenceOverride);
+  bool get isReadyPhase =>
+      phase == BoaTestPhase.idle || phase == BoaTestPhase.infantDetection;
+
+  /// A level button may be pressed now.
+  bool get canPlay =>
+      isReadyPhase && isCameraInitialized && infantFramed && settleSecondsLeft == 0 && outcome == null;
 
   bool get isComplete => phase == BoaTestPhase.complete;
 
   bool get isPlaying =>
       phase == BoaTestPhase.playing || phase == BoaTestPhase.catchTrial;
 
-  /// True if we are within the clinical response observation window.
-  bool get inResponseWindow {
-    if (stimulusStartTime == null) return false;
-    final elapsed = DateTime.now().difference(stimulusStartTime!).inMilliseconds;
-    // JNMC: response expected within 300ms – 3000ms of stimulus onset
-    return elapsed >= 100 && elapsed <= 3000;
-  }
+  bool get isTrialInProgress =>
+      phase == BoaTestPhase.baselineLearning || isPlaying ||
+      phase == BoaTestPhase.awaitingResponse || phase == BoaTestPhase.finalizing;
+
+  /// Latest answers per level (tone and voice).
+  Map<BoaDbLevel, BoaLevelSummary> get levels => BoaProtocol.summarize(trials);
+
+  /// The result the answers give so far (null: play more sounds).
+  BoaOutcome? get readyOutcome => BoaProtocol.outcome(levels);
+
+  /// Suggested next level and sound (null when the result is ready).
+  (BoaDbLevel, BoaFrequency)? get suggestion => BoaProtocol.next(levels);
 
   int get totalClinicalTrials => trials.where((t) => !t.isCatchTrial).length;
   int get catchTrialCount => trials.where((t) => t.isCatchTrial).length;
   int get falsePositiveCount =>
       trials.where((t) => t.isCatchTrial && t.response == BoaResponse.responseDetected).length;
-}
 
-/// Quality level of the current CV frame pipeline.
-enum CvFrameQuality {
-  unknown, // Not yet determined
-  poor,    // Low brightness or face not found
-  marginal, // Face visible but small/partially occluded
-  good,    // Good face visibility, calibrated baseline
-}
-
-extension CvFrameQualityX on CvFrameQuality {
-  String get label {
-    switch (this) {
-      case CvFrameQuality.unknown:  return 'Initializing...';
-      case CvFrameQuality.poor:     return 'Poor — Move Closer';
-      case CvFrameQuality.marginal: return 'Marginal — Adjust';
-      case CvFrameQuality.good:     return 'Good';
-    }
+  /// Observer–AI agreement over trials where both gave a definite answer.
+  double? get aiAgreement {
+    final judged = trials.map((t) => t.aiAgrees).whereType<bool>().toList();
+    if (judged.isEmpty) return null;
+    return judged.where((a) => a).length / judged.length;
   }
+
+  BoaNoiseStatus? get noiseStatus {
+    final n = noiseLevel;
+    if (n == null) return null;
+    if (n < 40) return BoaNoiseStatus.ideal;
+    if (n < 50) return BoaNoiseStatus.acceptable;
+    if (n < 60) return BoaNoiseStatus.noisy;
+    return BoaNoiseStatus.invalid;
+  }
+}
+
+/// Quality level of the (auxiliary) face pipeline.
+enum CvFrameQuality {
+  unknown,
+  poor,
+  marginal,
+  good,
 }

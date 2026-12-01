@@ -16,7 +16,7 @@ class QuestionnaireData {
     ];
   }
 
-  // ── Section 0: Basic Infant Info (unscored) ─────────────────────────────────
+  // ── Section 0: Basic Infant Info ────────────────────────────────────────────
   static QuestionnaireSection _section0() => const QuestionnaireSection(
         index: 0,
         title: {
@@ -33,18 +33,17 @@ class QuestionnaireData {
         },
         questions: [
           Question(
-            id: 's0_q1',
-            scored: false,
+            id: 's0_q4',
             text: {
-              'en': 'Was the baby born at term (≥37 weeks gestational age)?',
-              'hi': 'क्या बच्चा समय पर (≥37 सप्ताह) जन्मा था?',
-              'kn': 'ಮಗು ಸಮಯಕ್ಕೆ (≥37 ವಾರ) ಜನಿಸಿದೆಯೇ?',
-              'mr': 'बाळाचा जन्म वेळेवर (≥३७ आठवडे गर्भधारणेचे वय) झाला होता का?',
+              'en': 'Was your baby born prematurely (before 37 weeks of pregnancy)?',
+              'hi': 'क्या आपका शिशु समय से पहले (गर्भावस्था के 37 सप्ताह से पहले) पैदा हुआ था?',
+              'kn': 'ನಿಮ್ಮ ಮಗು ಅವಧಿಗೆ ಮುನ್ನ (ಗರ್ಭಧಾರಣೆಯ 37 ವಾರಗಳ ಮೊದಲು) ಜನಿಸಿತೇ?',
+              'mr': 'तुमच्या बाळाचा जन्म वेळेआधी (गर्भधारणेच्या ३७ आठवड्यांपूर्वी) झाला होता का?',
             },
           ),
           Question(
             id: 's0_q2',
-            scored: false,
+            reverseScored: true,
             text: {
               'en': 'Did the baby have a normal birth weight (≥2.5 kg)?',
               'hi': 'क्या बच्चे का जन्म वजन सामान्य (≥2.5 kg) था?',
@@ -54,7 +53,7 @@ class QuestionnaireData {
           ),
           Question(
             id: 's0_q3',
-            scored: false,
+            reverseScored: true,
             text: {
               'en': 'Was the delivery without major complications?',
               'hi': 'क्या प्रसव बिना किसी बड़ी जटिलता के हुआ?',
@@ -84,19 +83,82 @@ class QuestionnaireData {
           Question(
             id: 's1_q1',
             text: {
-              'en': 'Does the family have a history of childhood hearing loss?',
-              'hi': 'क्या परिवार में बचपन की सुनने की समस्या का इतिहास है?',
-              'kn': 'ಕುಟುಂಬದಲ್ಲಿ ಬಾಲ್ಯದ ಶ್ರವಣ ನಷ್ಟದ ಇತಿಹಾಸ ಇದೆಯೇ?',
-              'mr': 'कुटुंबात बालपणातील श्रवणदोषाचा इतिहास आहे का?',
+              'en': 'Does anyone in your family have permanent hearing loss that started during childhood?',
+              'hi': 'क्या आपके परिवार में किसी को बचपन से शुरू हुई स्थायी सुनने की कमी (बहरापन) है?',
+              'kn': 'ನಿಮ್ಮ ಕುಟುಂಬದಲ್ಲಿ ಯಾರಿಗಾದರೂ ಬಾಲ್ಯದಲ್ಲೇ ಶುರುವಾದ ಶಾಶ್ವತ ಶ್ರವಣ ದೋಷ (ಕಿವುಡುತನ) ಇದೆಯೇ?',
+              'mr': 'तुमच्या कुटुंबात कोणाला बालपणापासून सुरू झालेला कायमचा श्रवणदोष (बहिरेपणा) आहे का?',
+            },
+          ),
+          Question(
+            id: 's1_q4',
+            text: {
+              'en': 'Did the mother have any serious infections during pregnancy, such as rubella or CMV?',
+              'hi': 'क्या गर्भावस्था के दौरान माँ को कोई गंभीर संक्रमण हुआ था, जैसे रूबेला या CMV?',
+              'kn': 'ಗರ್ಭಾವಸ್ಥೆಯಲ್ಲಿ ತಾಯಿಗೆ ರುಬೆಲ್ಲಾ ಅಥವಾ CMV ಯಂತಹ ಯಾವುದೇ ಗಂಭೀರ ಸೋಂಕು ಆಗಿತ್ತೇ?',
+              'mr': 'गर्भधारणेदरम्यान आईला रुबेला किंवा CMV सारखा कोणताही गंभीर संसर्ग झाला होता का?',
             },
           ),
           Question(
             id: 's1_q2',
             text: {
-              'en': 'Was the baby admitted to the NICU for more than 5 days?',
-              'hi': 'क्या बच्चे को 5 दिन से अधिक NICU में भर्ती किया गया था?',
-              'kn': 'ಮಗುವನ್ನು 5 ದಿನಗಳಿಗಿಂತ ಹೆಚ್ಚು NICU ನಲ್ಲಿ ದಾಖಲಿಸಲಾಗಿತ್ತೇ?',
-              'mr': 'बाळाला ५ दिवसांपेक्षा जास्त काळ NICU मध्ये दाखल केले होते का?',
+              'en': 'Was your baby admitted to a special newborn care unit (NICU) for more than 5 days?',
+              'hi': 'क्या आपके शिशु को 5 दिन से ज़्यादा समय तक नवजात शिशुओं की विशेष देखभाल इकाई (NICU) में भर्ती रखा गया था?',
+              'kn': 'ನಿಮ್ಮ ಮಗುವನ್ನು 5 ದಿನಗಳಿಗಿಂತ ಹೆಚ್ಚು ಕಾಲ ನವಜಾತ ಶಿಶುಗಳ ವಿಶೇಷ ಆರೈಕೆ ಘಟಕದಲ್ಲಿ (NICU) ದಾಖಲಿಸಲಾಗಿತ್ತೇ?',
+              'mr': 'तुमच्या बाळाला ५ दिवसांपेक्षा जास्त काळ नवजात बाळांच्या विशेष काळजी कक्षात (NICU) दाखल केले होते का?',
+            },
+          ),
+          Question(
+            id: 's1_q5',
+            text: {
+              'en': 'Did your baby have severe jaundice (yellowing of the skin or eyes) that required a blood exchange procedure?',
+              'hi': 'क्या आपके शिशु को इतना गंभीर पीलिया (त्वचा या आँखों का पीला पड़ना) हुआ था कि खून बदलने (ब्लड एक्सचेंज) की प्रक्रिया करनी पड़ी?',
+              'kn': 'ನಿಮ್ಮ ಮಗುವಿಗೆ ರಕ್ತ ಬದಲಾವಣೆ ಚಿಕಿತ್ಸೆ ಬೇಕಾಗುವಷ್ಟು ತೀವ್ರ ಕಾಮಾಲೆ (ಚರ್ಮ ಅಥವಾ ಕಣ್ಣು ಹಳದಿಯಾಗುವುದು) ಆಗಿತ್ತೇ?',
+              'mr': 'तुमच्या बाळाला रक्त बदलण्याची (ब्लड एक्सचेंज) प्रक्रिया करावी लागेल इतकी तीव्र कावीळ (त्वचा किंवा डोळे पिवळे होणे) झाली होती का?',
+            },
+          ),
+          Question(
+            id: 's1_q6',
+            text: {
+              'en': 'Does your baby have any birth defects affecting the ears, face, or head?',
+              'hi': 'क्या आपके शिशु में कान, चेहरे या सिर से जुड़ा कोई जन्मजात दोष है?',
+              'kn': 'ನಿಮ್ಮ ಮಗುವಿಗೆ ಕಿವಿ, ಮುಖ ಅಥವಾ ತಲೆಗೆ ಸಂಬಂಧಿಸಿದ ಯಾವುದೇ ಜನ್ಮಜಾತ ದೋಷ ಇದೆಯೇ?',
+              'mr': 'तुमच्या बाळाला कान, चेहरा किंवा डोके यांच्याशी संबंधित कोणताही जन्मजात दोष आहे का?',
+            },
+          ),
+          Question(
+            id: 's1_q9',
+            text: {
+              'en': 'Has your baby been diagnosed with a genetic condition that may affect hearing?',
+              'hi': 'क्या डॉक्टर ने बताया है कि आपके शिशु को कोई ऐसी आनुवंशिक (जेनेटिक) बीमारी है जो सुनने पर असर डाल सकती है?',
+              'kn': 'ಶ್ರವಣದ ಮೇಲೆ ಪರಿಣಾಮ ಬೀರಬಹುದಾದ ಯಾವುದೇ ಆನುವಂಶಿಕ (ಜೆನೆಟಿಕ್) ಸ್ಥಿತಿ ನಿಮ್ಮ ಮಗುವಿಗೆ ಇದೆ ಎಂದು ವೈದ್ಯರು ಹೇಳಿದ್ದಾರೆಯೇ?',
+              'mr': 'तुमच्या बाळाला ऐकण्यावर परिणाम करू शकणारा एखादा आनुवंशिक (जेनेटिक) आजार असल्याचे डॉक्टरांनी सांगितले आहे का?',
+            },
+          ),
+          Question(
+            id: 's1_q7',
+            text: {
+              'en': 'Has your baby ever had meningitis, a serious infection around the brain?',
+              'hi': 'क्या आपके शिशु को कभी मेनिनजाइटिस (दिमाग़ के आसपास का गंभीर संक्रमण) हुआ है?',
+              'kn': 'ನಿಮ್ಮ ಮಗುವಿಗೆ ಎಂದಾದರೂ ಮೆನಿಂಜೈಟಿಸ್ (ಮೆದುಳಿನ ಸುತ್ತಲಿನ ಗಂಭೀರ ಸೋಂಕು) ಆಗಿದೆಯೇ?',
+              'mr': 'तुमच्या बाळाला कधी मेनिंजायटिस (मेंदूभोवतीचा गंभीर संसर्ग) झाला आहे का?',
+            },
+          ),
+          Question(
+            id: 's1_q11',
+            text: {
+              'en': 'Has your baby ever suffered a serious head injury or skull fracture?',
+              'hi': 'क्या आपके शिशु को कभी सिर में गंभीर चोट लगी है या खोपड़ी की हड्डी टूटी है?',
+              'kn': 'ನಿಮ್ಮ ಮಗುವಿಗೆ ಎಂದಾದರೂ ತಲೆಗೆ ಗಂಭೀರ ಪೆಟ್ಟು ಅಥವಾ ತಲೆಬುರುಡೆಯ ಮೂಳೆ ಮುರಿತ ಆಗಿದೆಯೇ?',
+              'mr': 'तुमच्या बाळाला कधी डोक्याला गंभीर मार लागला आहे किंवा कवटीचे हाड मोडले आहे का?',
+            },
+          ),
+          Question(
+            id: 's1_q12',
+            text: {
+              'en': 'Has your baby had repeated ear infections or fluid buildup in the ears?',
+              'hi': 'क्या आपके शिशु को बार-बार कान में संक्रमण हुआ है या कान में पानी (द्रव) भरा रहा है?',
+              'kn': 'ನಿಮ್ಮ ಮಗುವಿಗೆ ಪದೇ ಪದೇ ಕಿವಿ ಸೋಂಕು ಅಥವಾ ಕಿವಿಯಲ್ಲಿ ದ್ರವ ತುಂಬಿಕೊಳ್ಳುವುದು ಆಗಿದೆಯೇ?',
+              'mr': 'तुमच्या बाळाला वारंवार कानाचा संसर्ग झाला आहे किंवा कानात पाणी (द्रव) साचले आहे का?',
             },
           ),
           Question(
@@ -109,57 +171,12 @@ class QuestionnaireData {
             },
           ),
           Question(
-            id: 's1_q4',
-            text: {
-              'en': 'Did the mother have a congenital infection during pregnancy (CMV, rubella, herpes)?',
-              'hi': 'क्या माँ को गर्भावस्था के दौरान कोई जन्मजात संक्रमण (CMV, रूबेला) था?',
-              'kn': 'ಗರ್ಭಾವಸ್ಥೆಯಲ್ಲಿ ತಾಯಿಗೆ ಜನ್ಮಜಾತ ಸೋಂಕು (CMV, ರುಬೆಲ್ಲಾ) ಇತ್ತೇ?',
-              'mr': 'आईला गर्भधारणेदरम्यान जन्मजात संसर्ग (CMV, रुबेला) झाला होता का?',
-            },
-          ),
-          Question(
-            id: 's1_q5',
-            text: {
-              'en': 'Did the baby have hyperbilirubinemia (jaundice) requiring exchange transfusion?',
-              'hi': 'क्या बच्चे को एक्सचेंज ट्रांसफ्यूजन की जरूरत पड़ी (गंभीर पीलिया)?',
-              'kn': 'ಮಗುವಿಗೆ ವಿನಿಮಯ ರಕ್ತ ವರ್ಗಾವಣೆ ಅಗತ್ಯವಾದ ಕಾಮಾಲೆ ಇತ್ತೇ?',
-              'mr': 'बाळाला एक्सचेंज ट्रान्सफ्यूजन आवश्यक असलेली कावीळ झाली होती का?',
-            },
-          ),
-          Question(
-            id: 's1_q6',
-            text: {
-              'en': 'Does the baby have craniofacial abnormalities (ears, face, or head shape)?',
-              'hi': 'क्या बच्चे के कान, चेहरे या सिर के आकार में कोई असामान्यता है?',
-              'kn': 'ಮಗುವಿನ ಕಿವಿ, ಮುಖ ಅಥವಾ ತಲೆ ಆಕಾರದಲ್ಲಿ ಅಸ್ವಾಭಾವಿಕತೆ ಇದೆಯೇ?',
-              'mr': 'बाळाच्या कान, चेहरा किंवा डोक्याच्या आकारात काही विकृती आहे का?',
-            },
-          ),
-          Question(
-            id: 's1_q7',
-            text: {
-              'en': 'Was the baby diagnosed with bacterial meningitis?',
-              'hi': 'क्या बच्चे को बैक्टीरियल मेनिनजाइटिस का निदान हुआ था?',
-              'kn': 'ಮಗುವಿಗೆ ಬ್ಯಾಕ್ಟೀರಿಯಲ್ ಮೆನಿಂಜೈಟಿಸ್ ರೋಗನಿರ್ಣಯ ಆಗಿತ್ತೇ?',
-              'mr': 'बाळाला बॅक्टेरियल मेनिंजाइटिसचे निदान झाले होते का?',
-            },
-          ),
-          Question(
             id: 's1_q8',
             text: {
               'en': 'Was the baby on a ventilator (mechanical ventilation) for more than 5 days?',
               'hi': 'क्या बच्चे को 5 दिन से अधिक वेंटिलेटर पर रखा गया था?',
               'kn': 'ಮಗುವನ್ನು 5 ದಿನಗಳಿಗಿಂತ ಹೆಚ್ಚು ವೆಂಟಿಲೇಟರ್ ಮೇಲೆ ಇಡಲಾಗಿತ್ತೇ?',
               'mr': 'बाळाला ५ दिवसांपेक्षा जास्त काळ व्हेंटिलेटरवर ठेवले होते का?',
-            },
-          ),
-          Question(
-            id: 's1_q9',
-            text: {
-              'en': 'Is the baby associated with a syndrome known to include hearing loss (e.g., Down, Waardenburg)?',
-              'hi': 'क्या बच्चे में सुनने की समस्या से जुड़ा कोई सिंड्रोम है (जैसे डाउन सिंड्रोम)?',
-              'kn': 'ಮಗುವಿಗೆ ಶ್ರವಣ ನಷ್ಟ ಸಂಬಂಧಿತ ಸಿಂಡ್ರೋಮ್ (ಉದಾ: ಡೌನ್ ಸಿಂಡ್ರೋಮ್) ಇದೆಯೇ?',
-              'mr': 'बाळामध्ये श्रवणदोषाशी संबंधित काही सिंड्रोम (उदा. डाऊन सिंड्रोम) आहे का?',
             },
           ),
           Question(
@@ -179,6 +196,7 @@ class QuestionnaireData {
     final allQuestions = <Question>[
       const Question(
         id: 's2_q1',
+        reverseScored: true, // Yes = healthy hearing response
         minAgeMonths: 0,
         maxAgeMonths: 3,
         text: {
@@ -190,6 +208,7 @@ class QuestionnaireData {
       ),
       const Question(
         id: 's2_q2',
+        reverseScored: true, // Yes = healthy hearing response
         minAgeMonths: 0,
         maxAgeMonths: 3,
         text: {
@@ -201,6 +220,7 @@ class QuestionnaireData {
       ),
       const Question(
         id: 's2_q3',
+        reverseScored: true, // Yes = healthy hearing response
         minAgeMonths: 2,
         maxAgeMonths: 5,
         text: {
@@ -212,6 +232,7 @@ class QuestionnaireData {
       ),
       const Question(
         id: 's2_q4',
+        reverseScored: true, // Yes = healthy hearing response
         minAgeMonths: 2,
         maxAgeMonths: 5,
         text: {
@@ -223,6 +244,7 @@ class QuestionnaireData {
       ),
       const Question(
         id: 's2_q5',
+        reverseScored: true, // Yes = healthy hearing response
         minAgeMonths: 4,
         maxAgeMonths: 7,
         text: {
@@ -234,6 +256,7 @@ class QuestionnaireData {
       ),
       const Question(
         id: 's2_q6',
+        reverseScored: true, // Yes = healthy hearing response
         minAgeMonths: 4,
         maxAgeMonths: 7,
         text: {
@@ -245,6 +268,7 @@ class QuestionnaireData {
       ),
       const Question(
         id: 's2_q7',
+        reverseScored: true, // Yes = healthy hearing response
         minAgeMonths: 6,
         maxAgeMonths: 9,
         text: {
@@ -256,6 +280,7 @@ class QuestionnaireData {
       ),
       const Question(
         id: 's2_q8',
+        reverseScored: true, // Yes = healthy hearing response
         minAgeMonths: 6,
         maxAgeMonths: 9,
         text: {
@@ -267,6 +292,7 @@ class QuestionnaireData {
       ),
       const Question(
         id: 's2_q9',
+        reverseScored: true, // Yes = healthy hearing response
         minAgeMonths: 9,
         maxAgeMonths: 12,
         text: {
@@ -278,6 +304,7 @@ class QuestionnaireData {
       ),
       const Question(
         id: 's2_q10',
+        reverseScored: true, // Yes = healthy hearing response
         minAgeMonths: 9,
         maxAgeMonths: 12,
         text: {
@@ -296,9 +323,20 @@ class QuestionnaireData {
       return ageMonths >= min && ageMonths <= max;
     }).toList();
 
-    final questions = filtered.isNotEmpty
-        ? filtered
-        : allQuestions.where((q) => (q.maxAgeMonths ?? 12) <= 3).toList();
+    // The bands cover 0–12 months without gaps, so nothing matches only when
+    // the child is older than the last band. Such toddlers get the oldest
+    // band's questions — never the newborn ones.
+    final List<Question> questions;
+    if (filtered.isNotEmpty) {
+      questions = filtered;
+    } else {
+      final oldest = allQuestions
+          .map((q) => q.maxAgeMonths ?? 12)
+          .reduce((a, b) => a > b ? a : b);
+      questions = ageMonths > oldest
+          ? allQuestions.where((q) => (q.maxAgeMonths ?? 12) == oldest).toList()
+          : allQuestions.where((q) => (q.minAgeMonths ?? 0) == 0).toList();
+    }
 
     return QuestionnaireSection(
       index: 2,
@@ -335,12 +373,12 @@ class QuestionnaireData {
         },
         questions: [
           Question(
-            id: 's3_q1',
+            id: 's3_q5',
             text: {
-              'en': 'Does the baby seem unaware of sounds not in their direct line of sight?',
-              'hi': 'क्या बच्चा अपनी दृष्टि के बाहर की आवाजों से अनजान लगता है?',
-              'kn': 'ಮಗು ತನ್ನ ದೃಷ್ಟಿಯ ಹೊರಗಿನ ಶಬ್ದಗಳ ಬಗ್ಗೆ ಅರಿವಿಲ್ಲದಂತೆ ಕಾಣುತ್ತದೆಯೇ?',
-              'mr': 'बाळाच्या थेट नजरेत नसलेल्या आवाजांबाबत बाळ अनभिज्ञ वाटते का?',
+              'en': 'Does your baby seem not to respond to loud sounds?',
+              'hi': 'क्या आपको लगता है कि आपका शिशु तेज़ आवाज़ों पर कोई प्रतिक्रिया नहीं देता?',
+              'kn': 'ನಿಮ್ಮ ಮಗು ಜೋರಾದ ಶಬ್ದಗಳಿಗೆ ಪ್ರತಿಕ್ರಿಯಿಸುವುದಿಲ್ಲ ಎಂದು ನಿಮಗೆ ಅನಿಸುತ್ತದೆಯೇ?',
+              'mr': 'तुमचे बाळ मोठ्या आवाजांना प्रतिसाद देत नाही असे तुम्हाला वाटते का?',
             },
           ),
           Question(
@@ -366,7 +404,7 @@ class QuestionnaireData {
             text: {
               'en': 'Does the baby rely on visual cues (lip-reading, gestures) more than hearing?',
               'hi': 'क्या बच्चा सुनने से ज्यादा दृश्य संकेतों (होठों को पढ़ना, हाव-भाव) पर निर्भर करता है?',
-              'kn': 'ಮಗು ಶ್ರವಣಕ್ಕಿಂತ ದೃಶ್ಯ ಸೂಚನೆಗಳಿಗೆ (ತುಟಿ ಓದುವುದು, 身振り) ಹೆಚ್ಚು ಅವಲಂಬಿಸುತ್ತದೆಯೇ?',
+              'kn': 'ಮಗು ಶ್ರವಣಕ್ಕಿಂತ ದೃಶ್ಯ ಸೂಚನೆಗಳಿಗೆ (ತುಟಿ ಓದುವುದು, ಸನ್ನೆಗಳು) ಹೆಚ್ಚು ಅವಲಂಬಿಸುತ್ತದೆಯೇ?',
               'mr': 'बाळ ऐकण्यापेक्षा दृश्य संकेतांवर (ओठ वाचणे, हावभाव) जास्त अवलंबून आहे का?',
             },
           ),
@@ -392,10 +430,19 @@ class QuestionnaireData {
           Question(
             id: 's4_q1',
             text: {
-              'en': 'Do you feel your baby does not hear as well as expected?',
-              'hi': 'क्या आपको लगता है कि आपका बच्चा उतना नहीं सुनता जितना सुनना चाहिए?',
-              'kn': 'ನಿಮ್ಮ ಮಗು ನಿರೀಕ್ಷಿತಷ್ಟು ಚೆನ್ನಾಗಿ ಕೇಳುತ್ತಿಲ್ಲ ಎಂದು ನಿಮಗೆ ಅನಿಸುತ್ತದೆಯೇ?',
-              'mr': 'तुमच्या बाळाला अपेक्षेप्रमाणे ऐकू येत नाही असे तुम्हाला वाटते का?',
+              'en': 'Does your baby seem not to respond to your voice or familiar sounds as expected for their age?',
+              'hi': 'क्या आपको लगता है कि आपका शिशु अपनी उम्र के हिसाब से आपकी आवाज़ या जानी-पहचानी आवाज़ों पर जैसी प्रतिक्रिया देनी चाहिए, वैसी नहीं देता?',
+              'kn': 'ನಿಮ್ಮ ಮಗು ತನ್ನ ವಯಸ್ಸಿಗೆ ತಕ್ಕಂತೆ ನಿಮ್ಮ ಧ್ವನಿಗೆ ಅಥವಾ ಪರಿಚಿತ ಶಬ್ದಗಳಿಗೆ ಪ್ರತಿಕ್ರಿಯಿಸುವುದಿಲ್ಲ ಎಂದು ನಿಮಗೆ ಅನಿಸುತ್ತದೆಯೇ?',
+              'mr': 'तुमचे बाळ त्याच्या वयानुसार अपेक्षित असल्याप्रमाणे तुमच्या आवाजाला किंवा ओळखीच्या आवाजांना प्रतिसाद देत नाही असे तुम्हाला वाटते का?',
+            },
+          ),
+          Question(
+            id: 's4_q5',
+            text: {
+              'en': 'Have you noticed that your baby has stopped responding to sounds they previously reacted to?',
+              'hi': 'क्या आपने देखा है कि आपका शिशु जिन आवाज़ों पर पहले प्रतिक्रिया देता था, अब उन पर प्रतिक्रिया नहीं देता?',
+              'kn': 'ನಿಮ್ಮ ಮಗು ಮೊದಲು ಪ್ರತಿಕ್ರಿಯಿಸುತ್ತಿದ್ದ ಶಬ್ದಗಳಿಗೆ ಈಗ ಪ್ರತಿಕ್ರಿಯಿಸುವುದನ್ನು ನಿಲ್ಲಿಸಿರುವುದನ್ನು ನೀವು ಗಮನಿಸಿದ್ದೀರಾ?',
+              'mr': 'तुमचे बाळ पूर्वी ज्या आवाजांना प्रतिसाद देत होते, त्यांना आता प्रतिसाद देत नाही असे तुमच्या लक्षात आले आहे का?',
             },
           ),
           Question(
@@ -456,10 +503,10 @@ class QuestionnaireData {
           Question(
             id: 's5_q2',
             text: {
-              'en': 'Has the baby had a formal hearing test (ABR/ASSR) before?',
-              'hi': 'क्या बच्चे की पहले कोई औपचारिक सुनवाई जांच (ABR/ASSR) हुई है?',
-              'kn': 'ಮಗುವಿಗೆ ಮೊದಲು ಔಪಚಾರಿಕ ಶ್ರವಣ ಪರೀಕ್ಷೆ (ABR/ASSR) ಆಗಿದೆಯೇ?',
-              'mr': 'बाळाची यापूर्वी औपचारिक श्रवण चाचणी (ABR/ASSR) झाली आहे का?',
+              'en': 'Was the baby ever referred for a formal hearing test (ABR/ASSR)?',
+              'hi': 'क्या बच्चे को कभी औपचारिक सुनवाई जांच (ABR/ASSR) के लिए भेजा गया है?',
+              'kn': 'ಮಗುವನ್ನು ಎಂದಾದರೂ ಔಪಚಾರಿಕ ಶ್ರವಣ ಪರೀಕ್ಷೆಗೆ (ABR/ASSR) ಕಳುಹಿಸಲಾಗಿದೆಯೇ?',
+              'mr': 'बाळाला कधी औपचारिक श्रवण चाचणीसाठी (ABR/ASSR) पाठवले गेले आहे का?',
             },
           ),
           Question(
@@ -473,4 +520,35 @@ class QuestionnaireData {
           ),
         ],
       );
+
+  /// Questions that are no longer asked but appear in records saved by
+  /// older versions, by section — kept so those records still show (and
+  /// score) exactly what was asked. Never reuse these ids.
+  ///   s0_q1 "born at term?" (Yes = healthy) → now s0_q4 "born prematurely?"
+  ///   s3_q1 "unaware of sounds out of sight?" → now s3_q5 "not respond to loud sounds?"
+  static const Map<int, List<Question>> retiredQuestions = {
+    0: [
+      Question(
+        id: 's0_q1',
+        reverseScored: true,
+        text: {
+          'en': 'Was the baby born at term (≥37 weeks gestational age)?',
+          'hi': 'क्या बच्चा समय पर (≥37 सप्ताह) जन्मा था?',
+          'kn': 'ಮಗು ಸಮಯಕ್ಕೆ (≥37 ವಾರ) ಜನಿಸಿದೆಯೇ?',
+          'mr': 'बाळाचा जन्म वेळेवर (≥३७ आठवडे गर्भधारणेचे वय) झाला होता का?',
+        },
+      ),
+    ],
+    3: [
+      Question(
+        id: 's3_q1',
+        text: {
+          'en': 'Does the baby seem unaware of sounds not in their direct line of sight?',
+          'hi': 'क्या बच्चा अपनी दृष्टि के बाहर की आवाजों से अनजान लगता है?',
+          'kn': 'ಮಗು ತನ್ನ ದೃಷ್ಟಿಯ ಹೊರಗಿನ ಶಬ್ದಗಳ ಬಗ್ಗೆ ಅರಿವಿಲ್ಲದಂತೆ ಕಾಣುತ್ತದೆಯೇ?',
+          'mr': 'बाळाच्या थेट नजरेत नसलेल्या आवाजांबाबत बाळ अनभिज्ञ वाटते का?',
+        },
+      ),
+    ],
+  };
 }

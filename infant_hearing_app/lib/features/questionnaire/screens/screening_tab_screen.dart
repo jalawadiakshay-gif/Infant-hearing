@@ -1,175 +1,277 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+
+import 'package:infant_hearing_app/core/clinical/result_level.dart';
+import 'package:infant_hearing_app/core/constants/route_constants.dart';
+import 'package:infant_hearing_app/core/localization/app_localizations.dart';
 import 'package:infant_hearing_app/core/theme/app_colors.dart';
 import 'package:infant_hearing_app/core/theme/app_spacing.dart';
 import 'package:infant_hearing_app/core/theme/app_text_styles.dart';
-import 'package:infant_hearing_app/core/constants/route_constants.dart';
-import 'package:go_router/go_router.dart';
-import 'package:infant_hearing_app/shared/widgets/app_button.dart';
-import 'package:infant_hearing_app/shared/widgets/app_card.dart';
-import '../providers/questionnaire_provider.dart';
-import '../models/questionnaire_models.dart';
-import '../../boa/presentation/controllers/boa_controller.dart';
-import 'package:infant_hearing_app/core/localization/app_localizations.dart';
+import 'package:infant_hearing_app/data/models/v2/child.dart';
+import 'package:infant_hearing_app/data/models/v2/screening.dart';
+import 'package:infant_hearing_app/data/services/v2/app_firestore_service.dart';
+import 'package:infant_hearing_app/features/baby/providers/baby_provider.dart';
+import 'package:infant_hearing_app/features/records/screening_launcher.dart';
+import 'package:infant_hearing_app/shared/widgets/clinical_widgets.dart';
 
+/// The two-phase screening pathway for the active child:
+///   1. Risk & behaviour questionnaire (everyone)
+///   2. BOA test (when the questionnaire result is "refer", or to recheck)
+///
+/// Status comes from the child's saved screenings — not from a single
+/// device-wide flag, which previously showed one child's result for all.
 class ScreeningTabScreen extends StatelessWidget {
   const ScreeningTabScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final questionnaireProvider = context.watch<QuestionnaireProvider>();
-    final boaController = context.watch<BoaController>();
-    
-    final isQuestionnaireComplete = questionnaireProvider.isCompleted;
-    final questionnaireResult = questionnaireProvider.scoringResult;
-    final needsBoa = questionnaireResult?.result == RiskResult.refer;
-    final isBoaComplete = boaController.state.isComplete;
+    final l = AppLocalizations.of(context);
+    final babies = context.watch<BabyProvider>();
+    final child = babies.baby;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.hearingScreening, style: AppTextStyles.h3),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(AppSpacing.l),
-        child: Column(
+      appBar: AppBar(title: Text(l.hearingScreening)),
+      body: child == null
+          ? Center(
+              child: EmptyState(
+                icon: Icons.child_care_rounded,
+                title: l.tr('noChildrenTitle'),
+                message: l.tr('addChildBody'),
+                actionLabel: l.tr('addChildAction'),
+                onAction: () => context.push(RouteConstants.babyProfile),
+              ),
+            )
+          : _ChildPathway(key: ValueKey(child.childId), child: child, siblings: babies.babies),
+    );
+  }
+}
+
+class _ChildPathway extends StatefulWidget {
+  final Child child;
+  final List<Child> siblings;
+  const _ChildPathway({super.key, required this.child, required this.siblings});
+
+  @override
+  State<_ChildPathway> createState() => _ChildPathwayState();
+}
+
+class _ChildPathwayState extends State<_ChildPathway> {
+  late final Stream<List<Screening>> _stream =
+      context.read<AppFirestoreService>().getScreeningsForChild(widget.child.childId);
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final child = widget.child;
+    return StreamBuilder<List<Screening>>(
+      stream: _stream,
+      builder: (context, snap) {
+        final list = snap.data ?? const <Screening>[];
+        Screening? lastQ;
+        Screening? lastBoa;
+        for (final s in list) {
+          if (s.isQuestionnaire) lastQ ??= s;
+          if (s.isBoa) lastBoa ??= s;
+        }
+        final qLevel = lastQ == null ? null : ResultLevel.of(lastQ.result);
+        final boaLevel = lastBoa == null ? null : ResultLevel.of(lastBoa.result);
+        final boaNeeded = qLevel == ResultLevel.refer || boaLevel == ResultLevel.monitor;
+
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(AppSpacing.l, AppSpacing.m, AppSpacing.l, AppSpacing.xxxl),
           children: [
-            const SizedBox(height: AppSpacing.l),
-            _buildInfoCard(
-              context: context,
-              icon: Icons.headphones_rounded,
-              title: l10n.phase1Screening,
-              description: l10n.phase1Desc,
-              color: AppColors.primary,
-              status: isQuestionnaireComplete ? l10n.statusCompleted : l10n.statusPending,
-              statusColor: isQuestionnaireComplete ? AppColors.success : AppColors.primary,
-              onTap: () {
-                if (isQuestionnaireComplete) {
-                  context.push(RouteConstants.questionnaireResult);
-                } else {
-                  context.push(RouteConstants.questionnaire);
-                }
-              },
-            ),
-            const SizedBox(height: AppSpacing.m),
-            _buildInfoCard(
-              context: context,
-              icon: Icons.graphic_eq_rounded,
-              title: l10n.phase2Boa,
-              description: l10n.phase2Desc,
-              color: isQuestionnaireComplete ? AppColors.secondary : AppColors.textHint,
-              status: isBoaComplete ? l10n.statusCompleted : needsBoa ? l10n.statusRequired : isQuestionnaireComplete ? l10n.statusNotRequired : l10n.statusLocked,
-              statusColor: isBoaComplete ? AppColors.success : needsBoa ? AppColors.error : AppColors.textHint,
-              onTap: () {
-                if (!isQuestionnaireComplete) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.completePhase1First)),
-                  );
-                  return;
-                }
-                if (!needsBoa && !isBoaComplete) {
-                  // BOA not required — show informational dialog
-                  showDialog(
-                    context: context,
-                    builder: (_) => AlertDialog(
-                      title: Text(l10n.boaNotRequired),
-                      content: Text(l10n.boaNotRequiredDesc),
-                      actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.ok))],
+            if (widget.siblings.length > 1) ...[
+              Wrap(
+                spacing: AppSpacing.s,
+                children: [
+                  for (final c in widget.siblings)
+                    ChoiceChip(
+                      label: Text(c.name),
+                      selected: c.childId == child.childId,
+                      onSelected: (_) => context.read<BabyProvider>().selectChild(c.childId),
                     ),
-                  );
-                  return;
-                }
-                if (isBoaComplete) {
-                  context.push(RouteConstants.boaResult);
-                } else {
-                  context.push(RouteConstants.boaIntro);
-                }
-              },
+                ],
+              ),
+              const SizedBox(height: AppSpacing.m),
+            ],
+            Text(l.tr('pathwayFor', {'name': child.name}), style: AppTextStyles.h3),
+            const SizedBox(height: 4),
+            Text(l.tr('pathwayIntro'), style: AppTextStyles.bodyMedium),
+            const SizedBox(height: AppSpacing.l),
+            _PhaseCard(
+              number: 1,
+              icon: Icons.assignment_rounded,
+              title: l.tr('phase1Title'),
+              description: l.tr('phase1Body'),
+              duration: l.tr('phase1Duration'),
+              level: qLevel,
+              date: lastQ?.date,
+              statusText: qLevel == null ? l.tr('statusToDo') : null,
+              primaryLabel: lastQ == null ? l.tr('actionStartQuestionnaire') : l.tr('actionRepeatQuestionnaire'),
+              onPrimary: () => ScreeningLauncher.questionnaire(context, child),
+              secondaryLabel: lastQ == null ? null : l.tr('viewResult'),
+              onSecondary: lastQ == null
+                  ? null
+                  : () => context.push(RouteConstants.screeningDetail, extra: {'screening': lastQ, 'child': child}),
             ),
-            const SizedBox(height: AppSpacing.xxxxl),
-            AppPrimaryButton(
-              onPressed: () {
-                if (isBoaComplete) {
-                  context.push(RouteConstants.history);
-                } else if (isQuestionnaireComplete) {
-                  if (needsBoa) {
-                    context.push(RouteConstants.boaIntro);
-                  } else {
-                    context.push(RouteConstants.questionnaireResult);
-                  }
-                } else {
-                  context.push(RouteConstants.questionnaire);
-                }
-              },
-              label: isBoaComplete
-                ? l10n.viewScreeningHistory
-                : isQuestionnaireComplete 
-                  ? (needsBoa ? l10n.startPhase2 : l10n.viewPhase1Result)
-                  : l10n.startPhase1Desc,
+            _Connector(active: lastQ != null),
+            _PhaseCard(
+              number: 2,
+              icon: Icons.graphic_eq_rounded,
+              title: l.tr('phase2Title'),
+              description: l.tr('phase2Body'),
+              duration: l.tr('phase2Duration'),
+              level: boaLevel,
+              date: lastBoa?.date,
+              statusText: boaLevel != null
+                  ? null
+                  : (lastQ == null
+                      ? l.tr('statusAfterPhase1')
+                      : (boaNeeded ? l.tr('statusRequired') : l.tr('statusOptional'))),
+              highlight: boaNeeded && boaLevel == null,
+              primaryLabel: lastBoa == null ? l.tr('actionStartBoa') : l.tr('actionRepeatBoa'),
+              onPrimary: lastQ == null ? null : () => ScreeningLauncher.boa(context, child),
+              secondaryLabel: lastBoa == null ? null : l.tr('viewResult'),
+              onSecondary: lastBoa == null
+                  ? null
+                  : () => context.push(RouteConstants.screeningDetail, extra: {'screening': lastBoa, 'child': child}),
             ),
+            const SizedBox(height: AppSpacing.l),
+            if (boaNeeded && boaLevel == null)
+              NoticeBanner(
+                level: NoticeLevel.warning,
+                title: l.tr('boaNeededTitle'),
+                message: l.tr('boaNeededBody'),
+              )
+            else if (boaLevel == ResultLevel.refer)
+              NoticeBanner(
+                level: NoticeLevel.error,
+                title: l.tr('nextAudiologyTitle'),
+                message: l.tr('nextAudiologyBody'),
+                actionLabel: l.tr('actionViewReferral'),
+                onAction: () => ScreeningLauncher.detail(context, child),
+              ),
+            const SizedBox(height: AppSpacing.l),
+            ActionTile(
+              icon: Icons.folder_shared_rounded,
+              title: l.tr('toolRecords'),
+              subtitle: l.tr('toolRecordsSub'),
+              onTap: () => ScreeningLauncher.detail(context, child),
+            ),
+            const SizedBox(height: AppSpacing.xl),
+            const ScreeningDisclaimer(),
           ],
-        ),
+        );
+      },
+    );
+  }
+}
+
+class _PhaseCard extends StatelessWidget {
+  final int number;
+  final IconData icon;
+  final String title;
+  final String description;
+  final String duration;
+  final ResultLevel? level;
+  final DateTime? date;
+  final String? statusText;
+  final bool highlight;
+  final String primaryLabel;
+  final VoidCallback? onPrimary;
+  final String? secondaryLabel;
+  final VoidCallback? onSecondary;
+
+  const _PhaseCard({
+    required this.number,
+    required this.icon,
+    required this.title,
+    required this.description,
+    required this.duration,
+    required this.level,
+    required this.date,
+    required this.statusText,
+    required this.primaryLabel,
+    required this.onPrimary,
+    this.highlight = false,
+    this.secondaryLabel,
+    this.onSecondary,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final enabled = onPrimary != null;
+    return ClinicalCard(
+      borderColor: highlight ? AppColors.warning : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: enabled ? AppColors.primaryLight : AppColors.surfaceVariant,
+                child: Text('$number', style: AppTextStyles.subheading1.copyWith(color: enabled ? AppColors.primary : AppColors.textHint)),
+              ),
+              const SizedBox(width: AppSpacing.m),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: AppTextStyles.subheading1),
+                    Row(
+                      children: [
+                        const Icon(Icons.timer_outlined, size: 14, color: AppColors.textHint),
+                        const SizedBox(width: 4),
+                        Text(duration, style: AppTextStyles.bodySmall),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (level != null)
+                StatusBadge(level: level!)
+              else if (statusText != null)
+                Text(
+                  statusText!,
+                  style: AppTextStyles.caption.copyWith(color: highlight ? AppColors.warning : AppColors.textSecondary),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.m),
+          Text(description, style: AppTextStyles.bodyMedium),
+          if (date != null) ...[
+            const SizedBox(height: AppSpacing.s),
+            Text(l.tr('lastDoneOn', {'date': DateFormat('d MMM yyyy').format(date!)}), style: AppTextStyles.bodySmall),
+          ],
+          const SizedBox(height: AppSpacing.m),
+          FilledButton.icon(
+            onPressed: onPrimary,
+            icon: Icon(icon),
+            label: Text(primaryLabel),
+          ),
+          if (secondaryLabel != null && onSecondary != null)
+            TextButton(onPressed: onSecondary, child: Text(secondaryLabel!)),
+        ],
       ),
     );
   }
+}
 
-  Widget _buildInfoCard({
-    required BuildContext context,
-    required IconData icon,
-    required String title,
-    required String description,
-    required Color color,
-    required String status,
-    required Color statusColor,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AppCard(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(AppSpacing.s),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(AppSpacing.radiusM),
-              ),
-              child: Icon(icon, color: color),
-            ),
-            const SizedBox(width: AppSpacing.l),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(title, style: AppTextStyles.subheading1.copyWith(fontWeight: FontWeight.bold)),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          status,
-                          style: AppTextStyles.caption.copyWith(
-                            color: statusColor,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 10,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(description, style: AppTextStyles.bodyMedium),
-                ],
-              ),
-            ),
-          ],
-        ),
+class _Connector extends StatelessWidget {
+  final bool active;
+  const _Connector({required this.active});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 33),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Container(width: 2, height: 20, color: active ? AppColors.primary : AppColors.border),
       ),
     );
   }

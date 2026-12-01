@@ -1,20 +1,98 @@
 rules_version = '2';
 
+// Baalshravya — every record belongs to the person who created it.
+//
+// Parents and ASHA workers can read and change only their own profile, the
+// babies they registered, and the screenings, follow-ups and referrals of
+// those babies. Nobody can delete records from the app. The admin dashboard
+// reads and writes through the Admin SDK on its server, which these rules do
+// not restrict.
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ── Helper Functions ──────────────────────────────────────────
-    function isAuthenticated() {
+    function signedIn() {
       return request.auth != null;
     }
 
-    // Allow all authenticated users (parents, caregivers, ASHA workers, doctors, admins)
-    // to read, create, update, and delete records across all app collections.
-    // This prevents schema-mismatch permission errors (e.g. createdBy vs createdByASHA)
-    // and ensures seamless offline persistence and multi-role clinical workflows.
-    
+    function me() {
+      return request.auth.uid;
+    }
+
+    function childDoc(childId) {
+      return /databases/$(database)/documents/children/$(childId);
+    }
+
+    // True when the signed-in user registered this baby.
+    function ownsChild(childId) {
+      return childId is string
+          && exists(childDoc(childId))
+          && get(childDoc(childId)).data.createdBy == me();
+    }
+
+    // The field keeps its stored value (also when it is not sent at all).
+    function unchanged(field) {
+      return request.resource.data.get(field, null) == resource.data.get(field, null);
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn() && userId == me();
+      // The app only ever creates parent profiles. ASHA worker and admin
+      // profiles are created by the dashboard, and no one can change a role.
+      allow create: if signedIn() && userId == me()
+          && request.resource.data.get('role', 'parent') == 'parent';
+      allow update: if signedIn() && userId == me()
+          && (unchanged('role')
+              || (resource.data.get('role', null) == null
+                  && request.resource.data.get('role', 'parent') == 'parent'));
+      allow delete: if false;
+    }
+
+    match /children/{childId} {
+      allow read: if signedIn() && resource.data.createdBy == me();
+      allow create: if signedIn() && request.resource.data.createdBy == me();
+      allow update: if signedIn() && resource.data.createdBy == me() && unchanged('createdBy');
+      allow delete: if false;
+    }
+
+    match /screenings/{screeningId} {
+      allow read: if signedIn()
+          && (resource.data.conductedBy == me() || ownsChild(resource.data.childId));
+      allow create: if signedIn()
+          && request.resource.data.conductedBy == me()
+          && ownsChild(request.resource.data.childId);
+      allow update: if signedIn()
+          && resource.data.conductedBy == me()
+          && unchanged('conductedBy') && unchanged('childId');
+      allow delete: if false;
+    }
+
+    match /followups/{followupId} {
+      allow read: if signedIn()
+          && (resource.data.ashaId == me() || ownsChild(resource.data.childId));
+      allow create: if signedIn()
+          && request.resource.data.ashaId == me()
+          && ownsChild(request.resource.data.childId);
+      allow update: if signedIn()
+          && (resource.data.ashaId == me() || ownsChild(resource.data.childId))
+          && unchanged('childId');
+      allow delete: if false;
+    }
+
+    match /referrals/{referralId} {
+      allow read: if signedIn()
+          && (resource.data.ashaId == me() || ownsChild(resource.data.childId));
+      allow create: if signedIn()
+          && request.resource.data.ashaId == me()
+          && ownsChild(request.resource.data.childId);
+      allow update: if signedIn()
+          && (resource.data.ashaId == me() || ownsChild(resource.data.childId))
+          && unchanged('childId');
+      allow delete: if false;
+    }
+
+    // Anything else (old or unknown collections) is closed to the app.
     match /{document=**} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if false;
     }
   }
 }

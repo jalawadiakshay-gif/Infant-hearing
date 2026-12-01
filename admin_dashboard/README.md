@@ -1,36 +1,63 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Baalshravya — programme dashboard
 
-## Getting Started
+Web dashboard for administrators of the Baalshravya infant hearing screening
+programme. It reads the same Firebase project as the mobile app.
 
-First, run the development server:
+| Page | What it is for |
+|---|---|
+| **Home** | Find a baby, the four headline numbers, a plain-language to-do list and the latest screening reports |
+| **Babies** | Every registered baby with the latest result and the next step; search, result tabs, more filters, CSV |
+| **Baby record** | Current result in plain words, next step, every screening with its **PDF report**, hospital referral steps, home visits, 1-3-6 timeline, birth details |
+| **Screening reports** | All questionnaires and BOA hearing tests; open the PDF report exactly as made in the app |
+| **Hospital referrals** | Needs appointment / in progress / closed; record each step and the hospital test result |
+| **Home visits** | Overdue / planned / done visits by ASHA workers |
+| **ASHA workers** | Create accounts (ASHA ID + 6-digit PIN), edit details, reset PIN, disable (inside Edit); work done per worker |
+| **Monthly report** | Programme figures for a month, by district and by ASHA worker; PDF and CSV |
+
+## Setup
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.local.example .env.local   # then fill in the values
+npm run dev                         # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Environment variables (see `.env.local.example`):
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` — service-account key
+  (Firebase console → Project settings → Service accounts). Server-side only.
+- `NEXT_PUBLIC_FIREBASE_*` — the web app config used for signing in.
+- `FIREBASE_STORAGE_BUCKET` (optional) — only if the bucket is not `<project-id>.firebasestorage.app`;
+  `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET` is used when set.
+- `ADMIN_EMAILS` — comma-separated e-mails allowed to use the dashboard. Accounts not in this
+  list (or without the `admin: true` custom claim) see “No administrator access”.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Accounts
 
-## Learn More
+- **Administrator:** `node create-user.mjs <email> <password>`, then add the e-mail to `ADMIN_EMAILS`.
+- **ASHA workers:** create them on the *ASHA workers* page. They sign in to the mobile app with
+  their ASHA ID and PIN. The ID maps to the Firebase account `<asha-id>@asha.baalshravya.app`
+  (must match `AshaProvider.emailForAshaId` in the Flutter app).
 
-To learn more about Next.js, take a look at the following resources:
+## Scripts
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Command | Does |
+|---|---|
+| `npm run dev` / `npm run build` / `npm start` | Develop / build / serve |
+| `npm run lint` | ESLint |
+| `npm test` | Checks the programme logic (EHDI 1-3-6, alerts, indicators, next steps, report numbers) — mirrors the app's tests |
+| `npm run questions` | Regenerates `lib/question-bank.ts` from the app's questionnaire (run after changing questions) |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Notes
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- All API routes verify the caller's Firebase ID token and administrator status (`lib/require-admin.ts`).
+- Data is read with the Admin SDK and joined on the server (`lib/server/records.ts`), so pages show
+  child and worker names rather than document IDs.
+- Programme logic (`lib/analytics.ts`) mirrors the app's `core/clinical/*.dart`; keep them in sync.
+- **PDF reports:** the app stores the clinical PDF of every screening in Firebase Storage at
+  `screenings/{id}/report.pdf`. The dashboard serves it through `/api/screenings/[id]/report`
+  (administrators only) and shows it in the report viewer with Print / Open / Download. The report
+  number on the PDF (e.g. `Q-1A2B3C4D`) comes from `lib/report.ts`, which must match the app.
+- Plain-language wording (results, next steps, to-do items) lives in `lib/labels.ts`.
+- Logo: generated by `../branding/build.py` (favicon, `app/icon.svg`, `public/logo-mark-128.png`);
+  the inline version is `components/logo.tsx`.

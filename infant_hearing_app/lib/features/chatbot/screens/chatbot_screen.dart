@@ -1,17 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:infant_hearing_app/core/theme/app_colors.dart';
-import 'package:infant_hearing_app/core/theme/app_spacing.dart';
-import 'package:infant_hearing_app/core/theme/app_text_styles.dart';
 import 'package:infant_hearing_app/core/localization/app_localizations.dart';
 import 'package:infant_hearing_app/core/providers/language_provider.dart';
 import 'package:infant_hearing_app/core/services/tts_service.dart';
+import 'package:infant_hearing_app/core/theme/app_colors.dart';
+import 'package:infant_hearing_app/core/theme/app_spacing.dart';
+import 'package:infant_hearing_app/core/theme/app_text_styles.dart';
 import 'package:infant_hearing_app/features/chatbot/providers/chatbot_provider.dart';
+import 'package:infant_hearing_app/features/chatbot/services/chat_engine.dart';
+import 'package:infant_hearing_app/features/chatbot/services/chat_message.dart';
 import 'package:infant_hearing_app/features/chatbot/services/speech_service.dart';
 import 'package:infant_hearing_app/features/chatbot/widgets/chat_bubble.dart';
 import 'package:infant_hearing_app/features/chatbot/widgets/chat_input_bar.dart';
-import 'package:infant_hearing_app/features/chatbot/widgets/quick_action_bar.dart';
+import 'package:infant_hearing_app/features/chatbot/widgets/chat_topic_groups.dart';
 
+/// The baby-health assistant. It answers questions about baby hearing, baby
+/// health and hospital visits in simple words, offline, in the app's language,
+/// and politely declines anything else.
 class ChatbotScreen extends StatefulWidget {
   const ChatbotScreen({super.key});
 
@@ -23,6 +28,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> with WidgetsBindingObserv
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scroll = ScrollController();
   TtsService? _tts;
+  SpeechService? _speech;
 
   @override
   void initState() {
@@ -31,6 +37,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> with WidgetsBindingObserv
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _tts = context.read<TtsService>();
+        _speech = context.read<SpeechService>();
       }
     });
   }
@@ -38,10 +45,9 @@ class _ChatbotScreenState extends State<ChatbotScreen> with WidgetsBindingObserv
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _tts?.stop(); 
-    if (mounted) {
-      context.read<SpeechService>().stopListening();
-    }
+    // The element is already deactivated here, so use the cached services.
+    _tts?.stop();
+    _speech?.stopListening();
     _controller.dispose();
     _scroll.dispose();
     super.dispose();
@@ -49,50 +55,36 @@ class _ChatbotScreenState extends State<ChatbotScreen> with WidgetsBindingObserv
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || 
-        state == AppLifecycleState.inactive || 
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
       _tts?.stop();
-      if (mounted) {
-        context.read<SpeechService>().stopListening();
-      }
+      _speech?.stopListening();
     }
   }
 
   Future<void> _send() async {
     final text = _controller.text.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty || context.read<ChatbotProvider>().isLoading) return;
     _controller.clear();
-
-    if (!mounted) return;
-    final chatbot = context.read<ChatbotProvider>();
-    final lang = context.read<LanguageProvider>();
-    final tts = context.read<TtsService>();
-
-    chatbot.setLanguage(lang.language);
-    final response = await chatbot.sendMessage(text);
-
-    if (!mounted) return;
-    if (response.isNotEmpty && chatbot.messages.isNotEmpty) {
-      await tts.speak(response, messageId: chatbot.messages.last.timestamp.toString());
-    }
-    _scrollToBottom();
+    await _ask((chat) => chat.sendMessage(text));
   }
 
-  Future<void> _handleQuickAction(String intent) async {
-    if (!mounted) return;
-    final chatbot = context.read<ChatbotProvider>();
-    final lang = context.read<LanguageProvider>();
+  Future<void> _askTopic(String topicId) => _ask((chat) => chat.askTopic(topicId));
+
+  /// Asks, shows the answer and reads it aloud.
+  Future<void> _ask(Future<ChatMessage?> Function(ChatbotProvider chat) ask) async {
+    final chat = context.read<ChatbotProvider>();
     final tts = context.read<TtsService>();
-
-    chatbot.setLanguage(lang.language);
-    final response = await chatbot.handleQuickAction(intent);
-
-    if (!mounted) return;
-    if (response.isNotEmpty && chatbot.messages.isNotEmpty) {
-      await tts.speak(response, messageId: chatbot.messages.last.timestamp.toString());
-    }
+    if (chat.isLoading) return;
+    chat.setLanguage(context.read<LanguageProvider>().language);
+    await tts.stop();
+    final pending = ask(chat);
     _scrollToBottom();
+    final reply = await pending;
+    if (!mounted || reply == null) return;
+    _scrollToBottom();
+    await tts.speak(ChatEngine.forSpeech(reply.content, reply.languageCode), messageId: reply.id);
   }
 
   Future<void> _toggleMic() async {
@@ -108,17 +100,25 @@ class _ChatbotScreenState extends State<ChatbotScreen> with WidgetsBindingObserv
 
     await tts.stop();
 
-    await speech.startListening(
+    final started = await speech.startListening(
       sttLocale: lang.sttLocale,
       onResult: (words, isFinal) {
         _controller.text = words;
         if (isFinal && words.isNotEmpty) _send();
       },
     );
+    if (started || !mounted) return;
+    // Microphone refused (Android asks on the first tap of the mic). A phone
+    // without speech recognition hides the mic instead.
+    if (speech.isAvailable) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).microphonePermission)),
+      );
+    }
   }
 
-  void _confirmClear(BuildContext context, AppLocalizations l10n) {
-    showDialog(
+  void _confirmClear(AppLocalizations l10n) {
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.radiusL)),
@@ -135,9 +135,39 @@ class _ChatbotScreenState extends State<ChatbotScreen> with WidgetsBindingObserv
               context.read<ChatbotProvider>().clearHistory();
               Navigator.pop(ctx);
             },
-            child: Text(l10n.submit, style: AppTextStyles.button.copyWith(color: AppColors.error)),
+            child: Text(l10n.tr('clear'), style: AppTextStyles.button.copyWith(color: AppColors.error)),
           ),
         ],
+      ),
+    );
+  }
+
+  void _openAllTopics(AppLocalizations l10n) {
+    final engine = context.read<ChatbotProvider>().engine;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.75,
+        minChildSize: 0.4,
+        maxChildSize: 0.95,
+        builder: (ctx, scroll) => ListView(
+          controller: scroll,
+          padding: const EdgeInsets.fromLTRB(AppSpacing.l, 0, AppSpacing.l, AppSpacing.xxl),
+          children: [
+            Text(l10n.tr('chatAllTopics'), style: AppTextStyles.h3),
+            ChatTopicGroups(
+              engine: engine,
+              onTopic: (id) {
+                Navigator.pop(ctx);
+                _askTopic(id);
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -158,98 +188,66 @@ class _ChatbotScreenState extends State<ChatbotScreen> with WidgetsBindingObserv
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final chatbot = context.watch<ChatbotProvider>();
+    final chat = context.watch<ChatbotProvider>();
     final speech = context.watch<SpeechService>();
     final tts = context.watch<TtsService>();
+    final active = tts.isSpeaking || tts.isPaused || speech.isListening;
 
     return Scaffold(
       appBar: AppBar(
         centerTitle: false,
-        title: Row(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            ClipOval(
-              child: Image.asset(
-                'assets/images/app_logo.png',
-                width: 36,
-                height: 36,
+            Text(l10n.chatbot, style: AppTextStyles.subheading1, maxLines: 1, overflow: TextOverflow.ellipsis),
+            Text(
+              tts.isSpeaking
+                  ? l10n.chatbotNarrating
+                  : tts.isPaused
+                      ? l10n.tr('chatbotPaused')
+                      : speech.isListening
+                          ? l10n.chatbotListening
+                          : l10n.chatbotReady,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyles.caption.copyWith(
+                color: active ? AppColors.primary : AppColors.success,
+                fontWeight: FontWeight.bold,
               ),
-            ),
-            const SizedBox(width: AppSpacing.s),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(l10n.chatbot, style: AppTextStyles.h3),
-                Text(
-                  tts.isSpeaking
-                      ? l10n.chatbotNarrating
-                      : tts.isPaused
-                          ? 'Paused'
-                          : speech.isListening
-                              ? l10n.chatbotListening
-                              : l10n.chatbotReady,
-                  style: AppTextStyles.caption.copyWith(
-                    color: tts.isSpeaking || tts.isPaused || speech.isListening ? AppColors.primary : AppColors.success,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
             ),
           ],
         ),
         actions: [
-          if (tts.isSpeaking)
+          if (tts.isSpeaking || tts.isPaused)
             IconButton(
+              tooltip: l10n.tr('chatStopReading'),
               icon: const Icon(Icons.stop_circle_rounded, color: AppColors.error),
-              onPressed: () => tts.stop(),
+              onPressed: tts.stop,
             ),
           IconButton(
-            icon: const Icon(Icons.delete_outline),
-            onPressed: () => _confirmClear(context, l10n),
+            tooltip: l10n.tr('chatAllTopics'),
+            icon: const Icon(Icons.list_alt_rounded),
+            onPressed: () => _openAllTopics(l10n),
           ),
+          if (chat.messages.isNotEmpty)
+            IconButton(
+              tooltip: l10n.tr('clear'),
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () => _confirmClear(l10n),
+            ),
         ],
       ),
       body: Column(
         children: [
-          const SizedBox(height: AppSpacing.s),
-          QuickActionBar(onTap: _handleQuickAction),
-          const SizedBox(height: AppSpacing.s),
-          const Divider(height: 1),
-
           Expanded(
-            child: chatbot.messages.isEmpty
-                ? _EmptyState(l10n: l10n)
-                : ListView.builder(
-                    controller: _scroll,
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.all(AppSpacing.l),
-                    itemCount: chatbot.messages.length + (chatbot.isLoading ? 1 : 0),
-                    itemBuilder: (ctx, i) {
-                      if (i == chatbot.messages.length) {
-                        return const Padding(
-                          padding: EdgeInsets.only(bottom: AppSpacing.l),
-                          child: _TypingIndicator(),
-                        );
-                      }
-                      final msg = chatbot.messages[i];
-                      final msgId = msg.timestamp.toString();
-                      final isThisSpeaking = tts.isSpeaking && tts.currentMessageId == msgId;
-                      final isThisPaused = tts.isPaused && tts.currentMessageId == msgId;
-
-                      return ChatBubble(
-                        message: msg,
-                        isSpeaking: isThisSpeaking,
-                        isPaused: isThisPaused,
-                        onSpeak: msg.isAssistant ? () => tts.speak(msg.content, messageId: msgId) : null,
-                        onPause: isThisSpeaking ? () => tts.pause() : null,
-                        onResume: isThisPaused ? () => tts.resume() : null,
-                        onStop: (isThisSpeaking || isThisPaused) ? () => tts.stop() : null,
-                      );
-                    },
-                  ),
+            child: chat.messages.isEmpty
+                ? _Welcome(engine: chat.engine, onTopic: _askTopic)
+                : _conversation(chat, tts, l10n),
           ),
-
           const Divider(height: 1),
           SafeArea(
+            top: false,
             child: ChatInputBar(
               controller: _controller,
               isListening: speech.isListening,
@@ -262,42 +260,143 @@ class _ChatbotScreenState extends State<ChatbotScreen> with WidgetsBindingObserv
       ),
     );
   }
+
+  Widget _conversation(ChatbotProvider chat, TtsService tts, AppLocalizations l10n) {
+    final messages = chat.messages;
+    final last = messages.last;
+    return ListView(
+      controller: _scroll,
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.all(AppSpacing.l),
+      children: [
+        const _ScopeNote(),
+        const SizedBox(height: AppSpacing.s),
+        for (final msg in messages)
+          Semantics(
+            liveRegion: msg == last && msg.isAssistant,
+            child: ChatBubble(
+              message: msg,
+              isSpeaking: tts.isSpeaking && tts.currentMessageId == msg.id,
+              isPaused: tts.isPaused && tts.currentMessageId == msg.id,
+              onSpeak: msg.isAssistant
+                  ? () => tts.speak(ChatEngine.forSpeech(msg.content, msg.languageCode), messageId: msg.id)
+                  : null,
+              onPause: tts.pause,
+              onResume: tts.resume,
+              onStop: tts.stop,
+            ),
+          ),
+        if (chat.isLoading)
+          const Padding(padding: EdgeInsets.only(bottom: AppSpacing.l), child: _TypingIndicator())
+        else if (last.isAssistant && last.suggestions.isNotEmpty)
+          _Suggestions(engine: chat.engine, topicIds: last.suggestions, onTopic: _askTopic),
+      ],
+    );
+  }
 }
 
-class _EmptyState extends StatelessWidget {
-  final AppLocalizations l10n;
-  const _EmptyState({required this.l10n});
+/// First screen: what the assistant is for, and every topic to tap.
+class _Welcome extends StatelessWidget {
+  const _Welcome({required this.engine, required this.onTopic});
+
+  final ChatEngine engine;
+  final void Function(String topicId) onTopic;
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxxxl, vertical: 80),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(AppSpacing.xxl),
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.05),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(Icons.forum_outlined, size: 64, color: AppColors.primary),
-            ),
-            const SizedBox(height: AppSpacing.xl),
-            Text(
-              l10n.chatbotWelcome,
-              textAlign: TextAlign.center,
-              style: AppTextStyles.h3,
-            ),
-            const SizedBox(height: AppSpacing.m),
-            Text(
-              l10n.chatbotWelcomeSub,
-              textAlign: TextAlign.center,
-              style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textHint),
-            ),
-          ],
+    final l10n = AppLocalizations.of(context);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.l, AppSpacing.xl, AppSpacing.l, AppSpacing.xxl),
+      children: [
+        Center(
+          child: Container(
+            padding: const EdgeInsets.all(AppSpacing.l),
+            decoration: const BoxDecoration(color: AppColors.primaryLight, shape: BoxShape.circle),
+            child: const Icon(Icons.support_agent_rounded, size: 44, color: AppColors.primary),
+          ),
         ),
+        const SizedBox(height: AppSpacing.m),
+        Text(l10n.chatbotWelcome, textAlign: TextAlign.center, style: AppTextStyles.h3),
+        const SizedBox(height: AppSpacing.s),
+        Text(
+          l10n.chatbotWelcomeSub,
+          textAlign: TextAlign.center,
+          style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: AppSpacing.l),
+        const _ScopeNote(),
+        ChatTopicGroups(engine: engine, onTopic: onTopic),
+      ],
+    );
+  }
+}
+
+/// What the assistant answers, and that it does not replace a doctor.
+class _ScopeNote extends StatelessWidget {
+  const _ScopeNote();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.m),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceInfo,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusM),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.info_outline_rounded, size: 20, color: AppColors.primary),
+          const SizedBox(width: AppSpacing.s),
+          Expanded(
+            child: Text(
+              l10n.tr('chatScopeNote'),
+              style: AppTextStyles.bodySmall.copyWith(color: AppColors.textPrimary, height: 1.4),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Topics offered after a reply.
+class _Suggestions extends StatelessWidget {
+  const _Suggestions({required this.engine, required this.topicIds, required this.onTopic});
+
+  final ChatEngine engine;
+  final List<String> topicIds;
+  final void Function(String topicId) onTopic;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final lang = l10n.locale.languageCode;
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.s, bottom: AppSpacing.l),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.tr('chatRelated'),
+            style: AppTextStyles.bodySmall.copyWith(fontWeight: FontWeight.w700, color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: AppSpacing.s),
+          Wrap(
+            spacing: AppSpacing.s,
+            runSpacing: AppSpacing.s,
+            children: [
+              for (final id in topicIds)
+                TopicChip(
+                  label: engine.titleOf(id, lang),
+                  urgent: id == ChatEngine.urgentTopicId,
+                  onTap: () => onTopic(id),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

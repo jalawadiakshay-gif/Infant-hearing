@@ -12,6 +12,10 @@ class Referral {
   final String status; // 'pending', 'scheduled', 'visited', 'tested', 'resolved'
   final DateTime date;
   final String? notes;
+
+  /// Result of the diagnostic test at the hospital — one of
+  /// [ReferralOutcome] values, or null while unknown.
+  final String? outcome;
   final DateTime? updatedAt;
   final DateTime? createdAt;
 
@@ -25,6 +29,7 @@ class Referral {
     required this.status,
     required this.date,
     this.notes,
+    this.outcome,
     this.updatedAt,
     this.createdAt,
   });
@@ -41,6 +46,7 @@ class Referral {
       status: data['status'] ?? 'pending',
       date: (data['date'] as Timestamp).toDate(),
       notes: data['notes'],
+      outcome: data['outcome'] as String?,
       updatedAt: (data['updatedAt'] as Timestamp?)?.toDate(),
       createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
     );
@@ -56,12 +62,10 @@ class Referral {
       'status': status,
       'date': Timestamp.fromDate(date),
       if (notes != null) 'notes': notes,
-      'updatedAt': updatedAt != null
-          ? Timestamp.fromDate(updatedAt!)
-          : FieldValue.serverTimestamp(),
-      'createdAt': createdAt != null
-          ? Timestamp.fromDate(createdAt!)
-          : FieldValue.serverTimestamp(),
+      if (outcome != null) 'outcome': outcome,
+      // Device time, so a referral made offline has its dates at once.
+      'updatedAt': Timestamp.fromDate(updatedAt ?? DateTime.now()),
+      'createdAt': Timestamp.fromDate(createdAt ?? DateTime.now()),
     };
   }
 
@@ -82,6 +86,7 @@ class Referral {
       status: status ?? this.status,
       date: date,
       notes: notes ?? this.notes,
+      outcome: outcome,
       updatedAt: DateTime.now(),
       createdAt: createdAt,
     );
@@ -92,4 +97,18 @@ class Referral {
 
   @override
   String toString() => 'Referral(id: $referralId, status: $status)';
+}
+
+/// Diagnostic result recorded on a referral (stored in `referrals.outcome`).
+abstract class ReferralOutcome {
+  /// Diagnostic test (OAE/ABR) showed normal hearing.
+  static const normal = 'normal';
+
+  /// Hearing loss confirmed — needs early intervention by 6 months.
+  static const hearingLoss = 'hearing_loss';
+
+  /// Inconclusive — the hospital asked for a repeat test.
+  static const repeat = 'repeat';
+
+  static const values = [normal, hearingLoss, repeat];
 }

@@ -134,6 +134,15 @@ class BoaCvService {
   final List<double> _bodyMotionBuffer = [];
   final List<Map<PoseLandmarkType, PoseLandmark>> _poseHistory = [];
 
+  // ── Pixel-differencing motion (whole-frame, camera-agnostic) ───────────────
+  Uint8List? _prevFrameBytes;
+  final List<double> _pixelDiffBuffer = [];
+  double _pixelDiffMotion = 0.0;
+
+  // ── Raw (un-smoothed) eye buffer for fast blink detection ──────────────────
+  // Kept separate from _eyeOpennessBuffer so smoothing doesn't kill blink signal.
+  final List<double> _rawEyeBuffer = [];
+
   // ── Baselines ──────────────────────────────────────────────────────────────
   final _FeatureBaseline _baseline = _FeatureBaseline();
 
@@ -143,6 +152,7 @@ class BoaCvService {
   double _preStimMotion = 0.0;
   double _preStimEyeOpenness = 0.5;
   double _preStimArmExtension = 0.0;
+  double _preStimPixelDiff = 0.0;
 
   // ── Brightness tracking ────────────────────────────────────────────────────
   double _lastBrightness = 128.0;
@@ -177,6 +187,14 @@ class BoaCvService {
 
   /// Public getter so the controller can push quality into BoaState.
   CvFrameQuality get frameQuality => _frameQuality;
+
+  // ── Latest eye openness (null when no usable face in the last frame) ───────
+  double? _lastEyeOpenness;
+
+  /// Smoothed eye openness (0 closed – 1 open) from the most recent frame, or
+  /// null if no usable face was found. Used as an AUXILIARY arousal signal by
+  /// the motion engine — never required for a BOA decision.
+  double? get lastEyeOpenness => _lastEyeOpenness;
 
   // ── Public API ─────────────────────────────────────────────────────────────
 
@@ -220,6 +238,12 @@ class BoaCvService {
     _preStimArmExtension = _armExtensionBuffer.isNotEmpty
         ? _armExtensionBuffer.reduce((a, b) => a + b) / _armExtensionBuffer.length
         : 0.0;
+    // Pixel-diff baseline must be frozen BEFORE the stimulus. Using the rolling
+    // buffer instead lets the infant's own response become the "baseline"
+    // ~1.5s into the trial and suppress the score.
+    _preStimPixelDiff = _pixelDiffBuffer.isNotEmpty
+        ? _pixelDiffBuffer.reduce((a, b) => a + b) / _pixelDiffBuffer.length
+        : 0.0;
 
     debugPrint('[BoaCV] ▶ Stimulus started. Pre-stim: motion=$_preStimMotion, eye=$_preStimEyeOpenness, arm=$_preStimArmExtension');
   }
@@ -247,6 +271,10 @@ class BoaCvService {
     _bodyMotionBuffer.clear();
     _poseHistory.clear();
     _smoothedEyeBuffer.clear();
+    _pixelDiffBuffer.clear();
+    _rawEyeBuffer.clear();
+    _prevFrameBytes = null;
+    _pixelDiffMotion = 0.0;
     _baseline.isCalibrated = false;
     _baseline.calibrationFrames = 0;
     _baseline.headY = 0.0;
@@ -261,6 +289,7 @@ class BoaCvService {
     _preStimMotion = 0.0;
     _preStimEyeOpenness = 0.5;
     _preStimArmExtension = 0.0;
+    _preStimPixelDiff = 0.0;
     _lowMotionFrameCount = 0;
     _firstResponseLatencyMs = null;
     _frameCount = 0;
@@ -275,6 +304,7 @@ class BoaCvService {
     bool isActiveTrial = false,
   }) async {
     _frameCount++;
+    _lastEyeOpenness = null;
 
     // ── 0. Lighting check ─────────────────────────────────────────────────
     _prevBrightness = _lastBrightness;
@@ -289,6 +319,12 @@ class BoaCvService {
       );
     }
 
+    // ── 0b. Pixel-diff motion (whole-frame, runs ALWAYS even w/o face) ────
+    // This catches full-body jerks, startle, total body movement before
+    // face/pose detection even runs. Operates on raw Y-plane bytes.
+    _pixelDiffMotion = _calculatePixelDiffMotion(image);
+    _updateBuffer(_pixelDiffBuffer, _pixelDiffMotion);
+
     // ── 1. Prepare input image ────────────────────────────────────────────
     final inputImage = _prepareInputImage(image, rotation);
     if (inputImage == null) return CvAnalysisResult.empty();
@@ -301,14 +337,16 @@ class BoaCvService {
       // Pipeline A: Face detection (always runs)
       faces = await _faceDetector.processImage(inputImage);
 
-      // Pipeline B: Pose detection (runs only if face found, to save CPU)
-      if (_poseEnabled && _poseDetector != null && faces.isNotEmpty) {
+      // Pipeline B: Pose detection — runs INDEPENDENTLY of face detection.
+      // KEY FIX: Was gated behind faces.isNotEmpty, which meant whole-body
+      // movement was invisible whenever the face wasn't found. Now runs always.
+      if (_poseEnabled && _poseDetector != null) {
         try {
           poses = await _poseDetector!.processImage(inputImage);
         } catch (e) {
-          // Pose detection failed — continue with face-only
-          debugPrint('[BoaCV] Pose detection error (non-fatal): $e');
-          _poseEnabled = false; // Disable for remaining session
+          // KEY FIX: Don't permanently disable on a single error — transient
+          // errors should retry next frame.
+          debugPrint('[BoaCV] Pose detection error (non-fatal, will retry): $e');
         }
       }
     } catch (e) {
@@ -364,6 +402,14 @@ class BoaCvService {
     _smoothedEyeBuffer.add(rawEyeOpenness);
     if (_smoothedEyeBuffer.length > _eyeSmoothFrames) _smoothedEyeBuffer.removeAt(0);
     final eyeOpenness = _smoothedEyeBuffer.reduce((a, b) => a + b) / _smoothedEyeBuffer.length;
+    if (face.leftEyeOpenProbability != null || face.rightEyeOpenProbability != null) {
+      _lastEyeOpenness = eyeOpenness;
+    }
+
+    // ── 5b. Raw (un-smoothed) eye buffer for blink snap detection ─────────
+    // Smoothed buffer blurs out fast blinks — this raw buffer preserves the
+    // sharp transient needed for blink detection.
+    _updateBuffer(_rawEyeBuffer, rawEyeOpenness);
 
     final motionMetric = _calculateMotionMetric(face);
     final headY = face.headEulerAngleY ?? 0.0;
@@ -460,14 +506,27 @@ class BoaCvService {
         final moroScore = _scoreMoroReflex(armExtension);
         final freezeScore = _scoreFreezing(motionMetric, bodyMotion);
         final timingScore = _scoreTimingAccuracy();
+        // KEY NEW: pixel-diff captures whole-body jerks even without pose data
+        final pixelDiffScore = _scorePixelDiffMotion(_pixelDiffMotion);
 
         // ── Weighted fusion ─────────────────────────────────────────────
+        // Timing only REINFORCES an observed behaviour. Without this gate the
+        // timing term alone (up to 0.13 for older infants) exceeds the 0.12
+        // "alerting" threshold, so a perfectly still infant was labelled as
+        // responding just because the clock was inside the window.
+        final maxBehaviorScore = [
+          headTurnScore, eyeChangeScore, bodyMoveScore,
+          moroScore, freezeScore, pixelDiffScore,
+        ].reduce(max);
+        final effectiveTiming = maxBehaviorScore > 0.15 ? timingScore : 0.0;
+
         responseConfidence = (weights['headTurn']! * headTurnScore) +
                              (weights['eyeChange']! * eyeChangeScore) +
                              (weights['bodyMovement']! * bodyMoveScore) +
                              (weights['moroReflex']! * moroScore) +
                              (weights['freezing']! * freezeScore) +
-                             (weights['timing']! * timingScore);
+                             (weights['timing']! * effectiveTiming) +
+                             (weights['pixelDiff']! * pixelDiffScore);
 
         responseConfidence = responseConfidence.clamp(0.0, 1.0);
 
@@ -477,7 +536,8 @@ class BoaCvService {
           bodyMovement: bodyMoveScore,
           moroReflex: moroScore,
           freezing: freezeScore,
-          timing: timingScore,
+          timing: effectiveTiming,
+          pixelDiff: pixelDiffScore,
         );
 
         // ── Detect which behaviors triggered (LOWERED from 0.3 to 0.15) ─
@@ -486,6 +546,10 @@ class BoaCvService {
         if (bodyMoveScore > 0.15) detectedBehaviors.add(AiDetectionType.bodyMovement);
         if (moroScore > 0.15) detectedBehaviors.add(AiDetectionType.armExtension);
         if (freezeScore > 0.15) detectedBehaviors.add(AiDetectionType.freezing);
+        if (pixelDiffScore > 0.25 &&
+            !detectedBehaviors.contains(AiDetectionType.bodyMovement)) {
+          detectedBehaviors.add(AiDetectionType.bodyMovement);
+        }
 
         // ── Determine dominant detection type (LOWERED thresholds) ──────
         if (moroScore > 0.35 && moroScore >= headTurnScore) {
@@ -518,7 +582,8 @@ class BoaCvService {
             'body:${bodyMoveScore.toStringAsFixed(2)} '
             'moro:${moroScore.toStringAsFixed(2)} '
             'freeze:${freezeScore.toStringAsFixed(2)} '
-            'timing:${timingScore.toStringAsFixed(2)} '
+            'timing:${effectiveTiming.toStringAsFixed(2)} '
+            'pix:${pixelDiffScore.toStringAsFixed(2)} '
             '→ ${responseConfidence.toStringAsFixed(2)} ($strength)');
         }
       }
@@ -621,30 +686,33 @@ class BoaCvService {
     switch (_ageGroup) {
       case BoaInfantAgeGroup.neonatal: // 0–3 months
         return {
-          'headTurn': 0.08,    // Neck too weak for reliable turns
-          'eyeChange': 0.28,   // Eye widening/blink is most reliable at this age
-          'bodyMovement': 0.18,
-          'moroReflex': 0.25,  // Moro reflex strongest at this age
-          'freezing': 0.10,
-          'timing': 0.11,
+          'headTurn': 0.07,    // Neck too weak for reliable turns
+          'eyeChange': 0.25,   // Eye widening/blink is most reliable at this age
+          'bodyMovement': 0.15,
+          'moroReflex': 0.22,  // Moro reflex strongest at this age
+          'freezing': 0.09,
+          'timing': 0.10,
+          'pixelDiff': 0.12,   // Whole-frame motion very useful for neonates
         };
       case BoaInfantAgeGroup.earlyInfant: // 3–6 months
         return {
-          'headTurn': 0.22,    // Head control emerging
-          'eyeChange': 0.25,   // Still important
-          'bodyMovement': 0.18,
-          'moroReflex': 0.10,  // Moro reflex diminishing
-          'freezing': 0.13,
-          'timing': 0.12,
+          'headTurn': 0.20,    // Head control emerging
+          'eyeChange': 0.22,   // Still important
+          'bodyMovement': 0.16,
+          'moroReflex': 0.09,  // Moro reflex diminishing
+          'freezing': 0.12,
+          'timing': 0.11,
+          'pixelDiff': 0.10,   // Supplement body movement
         };
       case BoaInfantAgeGroup.olderInfant: // 6–12 months
         return {
-          'headTurn': 0.32,    // Head turn is primary indicator
-          'eyeChange': 0.18,
-          'bodyMovement': 0.15,
+          'headTurn': 0.30,    // Head turn is primary indicator
+          'eyeChange': 0.16,
+          'bodyMovement': 0.14,
           'moroReflex': 0.05,  // Moro largely absent
-          'freezing': 0.15,
-          'timing': 0.15,
+          'freezing': 0.14,
+          'timing': 0.13,
+          'pixelDiff': 0.08,   // Less weight — older infants move more randomly
         };
     }
   }
@@ -690,10 +758,12 @@ class BoaCvService {
     }
 
     // Method 3: Sudden eye closure (blink = eyes went from open to closed)
+    // KEY FIX: Use _rawEyeBuffer NOT _eyeOpennessBuffer — the 5-frame smoothing
+    // in _eyeOpennessBuffer averages out fast blinks making curr never drop below 0.20.
     double blinkScore = 0.0;
-    if (_eyeOpennessBuffer.length >= 3) {
-      final prev = _eyeOpennessBuffer[_eyeOpennessBuffer.length - 3];
-      final curr = currentEyeOpenness;
+    if (_rawEyeBuffer.length >= 3) {
+      final prev = _rawEyeBuffer[_rawEyeBuffer.length - 3];
+      final curr = _rawEyeBuffer.last;
       // Blink: was open (>0.4), now closed (<0.2)
       if (prev > 0.35 && curr < 0.20) {
         blinkScore = 0.85;
@@ -826,12 +896,23 @@ class BoaCvService {
     int count = 0;
 
     const trackedPoints = [
+      // Upper body (original)
       PoseLandmarkType.leftShoulder,
       PoseLandmarkType.rightShoulder,
       PoseLandmarkType.leftElbow,
       PoseLandmarkType.rightElbow,
       PoseLandmarkType.leftWrist,
       PoseLandmarkType.rightWrist,
+      // Lower body / torso — KEY FIX: captures whole-body jerks and kicks
+      PoseLandmarkType.leftHip,
+      PoseLandmarkType.rightHip,
+      PoseLandmarkType.leftKnee,
+      PoseLandmarkType.rightKnee,
+      PoseLandmarkType.leftAnkle,
+      PoseLandmarkType.rightAnkle,
+      // Head — captures head jerk even if face angle not big enough for headTurn
+      PoseLandmarkType.nose,
+      PoseLandmarkType.leftEar,
     ];
 
     for (final pt in trackedPoints) {
@@ -1056,5 +1137,53 @@ class BoaCvService {
   Future<void> dispose() async {
     await _faceDetector.close();
     await _poseDetector?.close();
+  }
+
+  // ── Pixel-Diff Motion Detection ───────────────────────────────────────────
+  //
+  // Compares consecutive camera Y-plane frames pixel-by-pixel.
+  // Computed on every frame (BEFORE face detection) so the buffer stays
+  // continuous, but NOTE: it is only SCORED when a face is present, because
+  // analyzeFrame() returns early with no response scoring if no face is found.
+  //
+  // Detects: sudden startle jerks, Moro reflex, full-body movement, leg kicks.
+
+  double _calculatePixelDiffMotion(CameraImage image) {
+    if (image.planes.isEmpty) return 0.0;
+    final yPlane = image.planes[0].bytes;
+
+    if (_prevFrameBytes == null || _prevFrameBytes!.length != yPlane.length) {
+      _prevFrameBytes = Uint8List.fromList(yPlane);
+      return 0.0;
+    }
+
+    // Sample every 20th pixel for speed (~6000+ samples at 480p)
+    const int stride = 20;
+    double totalDiff = 0.0;
+    int count = 0;
+    final prev = _prevFrameBytes!;
+    for (int i = 0; i < yPlane.length; i += stride) {
+      totalDiff += (yPlane[i] - prev[i]).abs();
+      count++;
+    }
+
+    _prevFrameBytes = Uint8List.fromList(yPlane);
+    return count > 0 ? (totalDiff / count) / 255.0 : 0.0;
+  }
+
+  /// Score pixel-diff motion vs baseline.
+  /// A sudden 3×+ spike = startle/jerk, 2× = movement, baseline = resting.
+  double _scorePixelDiffMotion(double pixelDiff) {
+    if (!_baseline.isCalibrated || _pixelDiffBuffer.length < 5) return 0.0;
+
+    // Compare against the level frozen at stimulus onset (see onStimulusStart).
+    final effectiveBaseline = max(_preStimPixelDiff, 0.002);
+    final ratio = pixelDiff / effectiveBaseline;
+
+    if (ratio < 1.5) return 0.0;
+    if (ratio < 2.5) return 0.25;
+    if (ratio < 4.0) return 0.55;
+    if (ratio < 6.0) return 0.80;
+    return 1.0;
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:infant_hearing_app/shared/widgets/clinical_widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_colors.dart';
@@ -10,18 +11,18 @@ import '../../../core/providers/language_provider.dart';
 import '../providers/questionnaire_provider.dart';
 import '../models/questionnaire_models.dart';
 import '../services/questionnaire_report_service.dart';
+import '../../records/services/screening_report_archive.dart';
 import '../../baby/providers/baby_provider.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/report_type_dialog.dart';
-import '../../auth/providers/auth_provider.dart';
+import '../../asha/providers/asha_provider.dart';
 
 class QuestionnaireResultScreen extends StatelessWidget {
   const QuestionnaireResultScreen({super.key});
 
   Future<void> _shareReport(BuildContext context, QuestionnaireProvider provider, AppLocalizations l10n, String langCode) async {
-    final auth = context.read<AuthProvider>();
-    final isAsha = auth.phoneNumber == null; // A heuristic: ASHA logs in with email
+    final isAsha = context.read<AshaProvider>().isLoggedIn;
 
     final selection = await ReportTypeSelectionDialog.show(context, isAshaDefault: isAsha);
     if (selection == null || !context.mounted) return; // User cancelled
@@ -33,14 +34,22 @@ class QuestionnaireResultScreen extends StatelessWidget {
     );
 
     try {
-      final baby = context.read<BabyProvider>().baby;
+      final babies = context.read<BabyProvider>();
+      final saved = provider.lastSaved;
+      final baby = (saved != null ? babies.childById(saved.childId) : null) ?? babies.baby;
       final reportService = QuestionnaireReportService();
-      
+
       await reportService.generateAndShareReport(
         reportType: selection == ReportSelectionType.clinical ? ReportType.clinical : ReportType.parent,
         babyName: baby?.name ?? 'Unknown',
-        age: baby?.ageMonths != null ? '${baby!.ageMonths} months' : 'N/A',
-        screeningId: 'Q-${DateTime.now().millisecondsSinceEpoch}',
+        // Age when the questionnaire was answered.
+        age: '${provider.babyAgeMonths}',
+        // Same report number and date as the copy stored for the doctor.
+        screeningId: saved != null
+            ? reportNumber('q', saved.screeningId)
+            : 'Q-${DateTime.now().millisecondsSinceEpoch}',
+        screeningDate: saved?.date,
+        childCode: baby?.childCode,
         result: provider.scoringResult!,
         sections: provider.sections,
         answers: provider.answers,
@@ -50,7 +59,7 @@ class QuestionnaireResultScreen extends StatelessWidget {
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error generating report: $e')),
+          SnackBar(content: Text(l10n.tr('brPdfError'))),
         );
       }
     } finally {
@@ -99,6 +108,8 @@ class QuestionnaireResultScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              _SaveStatusBanner(provider: provider, l10n: l10n),
+              const SizedBox(height: AppSpacing.m),
               // ── Result Hero Card ─────────────────────────────────────────
               AppCard(
                 color: resultColor.withValues(alpha: 0.05),
@@ -167,7 +178,7 @@ class QuestionnaireResultScreen extends StatelessWidget {
                 child: Column(
                   children: [
                     _ScoreRow(
-                      label: 'Total Score',
+                      label: l10n.tr('totalScore'),
                       value:
                           '${result.totalScore.toStringAsFixed(1)} / ${result.maxScore.toStringAsFixed(0)}',
                       color: resultColor,
@@ -215,13 +226,15 @@ class QuestionnaireResultScreen extends StatelessWidget {
               const SizedBox(height: AppSpacing.m),
 
               AppSecondaryButton(
-                label: l10n.back,
+                label: l10n.tr('backToHome'),
                 icon: Icons.home_outlined,
                 onPressed: () {
                   provider.reset();
                   context.go(RouteConstants.mainLayout);
                 },
               ),
+              const SizedBox(height: AppSpacing.l),
+              const ScreeningDisclaimer(),
               const SizedBox(height: AppSpacing.xxxl),
             ],
           ),
@@ -424,4 +437,34 @@ class _LegendItem {
   final Color color;
   final RiskResult result;
   _LegendItem(this.range, this.label, this.color, this.result);
+}
+
+/// Tells the user whether the result reached the child's record, and what
+/// the app scheduled next (follow-up visit / BOA test).
+class _SaveStatusBanner extends StatelessWidget {
+  final QuestionnaireProvider provider;
+  final AppLocalizations l10n;
+  const _SaveStatusBanner({required this.provider, required this.l10n});
+
+  @override
+  Widget build(BuildContext context) {
+    if (provider.submitError != null) {
+      return NoticeBanner(
+        level: NoticeLevel.error,
+        title: l10n.tr('notSavedTitle'),
+        message: l10n.tr('notSavedBody'),
+      );
+    }
+    final result = provider.scoringResult?.result;
+    final next = switch (result) {
+      RiskResult.monitor => l10n.tr('autoFollowupMonitorQ'),
+      RiskResult.refer => l10n.tr('autoFollowupReferQ'),
+      _ => l10n.tr('autoFollowupNone'),
+    };
+    return NoticeBanner(
+      level: NoticeLevel.success,
+      title: l10n.tr('savedToRecord'),
+      message: next,
+    );
+  }
 }

@@ -1,123 +1,118 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/constants/route_constants.dart';
+import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_text_styles.dart';
-import '../../../core/localization/app_localizations.dart';
 
+/// Short, evidence-based awareness cards (tap → Learn screen).
 class AwarenessCarousel extends StatelessWidget {
   const AwarenessCarousel({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
+    final l = AppLocalizations.of(context);
 
     final items = [
-      _AwarenessItem(
-        icon: Icons.schedule_rounded,
-        color: const Color(0xFF1565C0),
-        title: l10n.earlyDetectionMatters,
-        body: l10n.earlyDetectionDesc,
-      ),
-      const _AwarenessItem(
-        icon: Icons.warning_amber_rounded,
-        color: Color(0xFFED6C02),
-        title: 'Know the Risk Factors',
-        body: 'NICU admission, family history, and infections raise the risk.',
-      ),
-      const _AwarenessItem(
-        icon: Icons.check_circle_outline_rounded,
-        color: Color(0xFF2E7D32),
-        title: 'Hearing Milestones',
-        body: 'By 6 months babies turn toward voices. By 12 months they say simple words.',
-      ),
-      const _AwarenessItem(
-        icon: Icons.hearing_rounded,
-        color: Color(0xFF26A69A),
-        title: 'OAE & ABR Tests',
-        body: 'Painless tests that measure how the ear responds to sound.',
-      ),
+      (Icons.schedule_rounded, AppColors.primary, 'tipEarlyTitle', 'tipEarlyBody'),
+      (Icons.warning_amber_rounded, AppColors.warning, 'tipRiskTitle', 'tipRiskBody'),
+      (Icons.record_voice_over_rounded, AppColors.success, 'tipMilestoneTitle', 'tipMilestoneBody'),
+      (Icons.hearing_rounded, AppColors.secondary, 'tipTestsTitle', 'tipTestsBody'),
+      (Icons.volume_off_rounded, AppColors.error, 'tipNoiseTitle', 'tipNoiseBody'),
     ];
 
     return SizedBox(
-      height: 180,
+      height: 170,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
         itemCount: items.length,
         separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.m),
-        itemBuilder: (_, i) => _AwarenessCard(item: items[i]),
+        itemBuilder: (context, i) {
+          final (icon, color, title, body) = items[i];
+          return _AwarenessCard(
+            icon: icon,
+            color: color,
+            title: l.tr(title),
+            body: l.tr(body),
+            onTap: () => context.push(RouteConstants.medicalInsights),
+          );
+        },
       ),
     );
   }
 }
 
 class _AwarenessCard extends StatelessWidget {
-  final _AwarenessItem item;
-  const _AwarenessCard({required this.item});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 260,
-      padding: const EdgeInsets.all(AppSpacing.l),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusXL),
-        border: Border.all(color: AppColors.border, width: 0.8),
-        boxShadow: [
-          BoxShadow(
-            color: item.color.withValues(alpha: 0.06),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(AppSpacing.s),
-                decoration: BoxDecoration(
-                  color: item.color.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusS),
-                ),
-                child: Icon(item.icon, color: item.color, size: 20),
-              ),
-              const SizedBox(width: AppSpacing.m),
-              Expanded(
-                child: Text(
-                  item.title,
-                  style: AppTextStyles.subheading1.copyWith(fontWeight: FontWeight.w800, fontSize: 14),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.m),
-          Text(
-            item.body,
-            style: AppTextStyles.bodyMedium.copyWith(height: 1.5),
-            maxLines: 4,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AwarenessItem {
   final IconData icon;
   final Color color;
   final String title;
   final String body;
-  const _AwarenessItem({
+  final VoidCallback onTap;
+
+  const _AwarenessCard({
     required this.icon,
     required this.color,
     required this.title,
     required this.body,
+    required this.onTap,
   });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 260,
+      child: Material(
+        color: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppSpacing.radiusL),
+          side: const BorderSide(color: AppColors.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.l),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(AppSpacing.s),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(AppSpacing.radiusS),
+                      ),
+                      child: Icon(icon, color: color, size: 20),
+                    ),
+                    const SizedBox(width: AppSpacing.m),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: AppTextStyles.subheading1.copyWith(fontSize: 15),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.m),
+                Expanded(
+                  child: Text(
+                    body,
+                    style: AppTextStyles.bodyMedium,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

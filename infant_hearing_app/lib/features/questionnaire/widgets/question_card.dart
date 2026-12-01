@@ -83,15 +83,7 @@ class _QuestionCardState extends State<QuestionCard> {
                 activeColor: AppColors.primary,
                 onTap: widget.onAnswerSelected,
               ),
-              const SizedBox(width: AppSpacing.s),
-              _AnswerChip(
-                label: _localizedLabel(
-                    AnswerValue.partial, langProvider.currentLanguage.code),
-                value: AnswerValue.partial,
-                selected: widget.selectedAnswer,
-                activeColor: AppColors.primary,
-                onTap: widget.onAnswerSelected,
-              ),
+              // Yes / No only — every question is a clear Yes or No.
               const SizedBox(width: AppSpacing.s),
               _AnswerChip(
                 label: _localizedLabel(
@@ -112,22 +104,18 @@ class _QuestionCardState extends State<QuestionCard> {
     const labels = {
       'en': {
         AnswerValue.yes: 'Yes',
-        AnswerValue.partial: 'Partial',
         AnswerValue.no: 'No',
       },
       'hi': {
         AnswerValue.yes: 'हाँ',
-        AnswerValue.partial: 'आंशिक',
         AnswerValue.no: 'नहीं',
       },
       'kn': {
         AnswerValue.yes: 'ಹೌದು',
-        AnswerValue.partial: 'ಭಾಗಶಃ',
         AnswerValue.no: 'ಇಲ್ಲ',
       },
       'mr': {
         AnswerValue.yes: 'हो',
-        AnswerValue.partial: 'अंशतः',
         AnswerValue.no: 'नाही',
       },
     };

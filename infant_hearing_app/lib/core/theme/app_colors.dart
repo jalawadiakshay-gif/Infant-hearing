@@ -1,65 +1,85 @@
 import 'package:flutter/material.dart';
 
-/// Baalshravya Premium Medical Branding Palette
+/// Baalshravya clinical colour palette.
+///
+/// Designed for hospital / public-health use:
+///  * one calm "hospital blue" brand colour and one supporting teal;
+///  * neutral cool-grey surfaces so clinical data stands out;
+///  * status colours (pass / monitor / refer) that meet WCAG AA (≥4.5:1)
+///    as TEXT on white, and are never the only signal — every status is
+///    also shown with an icon and a word (colour-blind safe).
 class AppColors {
-  // Primary: Professional Medical Blue
-  static const Color primary = Color(0xFF2A72E5); 
-  static const Color primaryLight = Color(0xFFE8F1FF);
-  static const Color primaryDark = Color(0xFF1B4EAB);
+  // ── Brand ────────────────────────────────────────────────────────────────
+  /// Hospital blue — primary actions, links, selected states.
+  static const Color primary = Color(0xFF0B63B6);
+  static const Color primaryLight = Color(0xFFE6F0FA);
+  static const Color primaryDark = Color(0xFF084C8D);
 
-  // Secondary: Modern Cyan/Teal (Represents Clarity/Hearing)
-  static const Color secondary = Color(0xFF00B8D4); 
-  static const Color secondaryLight = Color(0xFFE0F7FA);
-  static const Color secondaryDark = Color(0xFF00838F);
+  /// Medical teal — secondary accents (hearing / sound).
+  static const Color secondary = Color(0xFF0E7C86);
+  static const Color secondaryLight = Color(0xFFE2F3F4);
+  static const Color secondaryDark = Color(0xFF0A5E66);
 
-  // Accent: Gentle AI Purple (Represents Innovation/Intelligence)
-  static const Color accent = Color(0xFF7C4DFF);
-  static const Color accentLight = Color(0xFFF1EDFF);
+  /// Muted indigo — used ONLY for AI-assist elements, so the user can always
+  /// tell an AI suggestion apart from a clinical result.
+  static const Color accent = Color(0xFF4F55C9);
+  static const Color accentLight = Color(0xFFEDEEFB);
 
-  // Background & Surface: High-Contrast Medical UI
-  static const Color background = Color(0xFFF8FAFD);
+  // ── Surfaces ─────────────────────────────────────────────────────────────
+  static const Color background = Color(0xFFF3F6F9);
   static const Color surface = Color(0xFFFFFFFF);
-  static const Color surfaceVariant = Color(0xFFF1F4F9);
-  static const Color border = Color(0xFFE2E8F0);
+  static const Color surfaceVariant = Color(0xFFEEF2F6);
+  static const Color border = Color(0xFFD9E1EA);
+  static const Color divider = Color(0xFFE6EBF1);
 
-  // Text Colors: Optimized for Clinical Readability (WCAG 2.2 AA ≥4.5:1 compliant)
-  static const Color textPrimary = Color(0xFF1E293B); // Slate 800
-  static const Color textSecondary = Color(0xFF475569); // Slate 600
-  static const Color textHint = Color(0xFF64748B); // Slate 500 (4.5:1 contrast)
+  // ── Text (contrast on white: 15.9 / 7.4 / 4.8 : 1) ──────────────────────
+  static const Color textPrimary = Color(0xFF0F1E2E);
+  static const Color textSecondary = Color(0xFF475569);
+  static const Color textHint = Color(0xFF64748B);
   static const Color textOnPrimary = Color(0xFFFFFFFF);
   static const Color textOnSecondary = Color(0xFFFFFFFF);
 
-  // Semantic Colors: Standardized Clinical Alerts
-  static const Color success = Color(0xFF10B981); // Emerald 500
-  static const Color error = Color(0xFFEF4444); // Red 500
-  static const Color warning = Color(0xFFF59E0B); // Amber 500
-  static const Color info = Color(0xFF3B82F6); // Blue 500
-  static const Color scrim = Color(0x99000000); // 60% black
+  // ── Clinical status (text-safe on white) ─────────────────────────────────
+  /// PASS / normal / completed.
+  static const Color success = Color(0xFF1B7F3B);
+  /// ERROR / REFER / urgent.
+  static const Color error = Color(0xFFC62828);
+  /// MONITOR / caution / due soon.
+  static const Color warning = Color(0xFFB45309);
+  /// Information.
+  static const Color info = Color(0xFF0B63B6);
+  static const Color scrim = Color(0x99000000);
 
-  // Semantic Surface Tints (Replaces hardcoded .withValues(alpha:) magic numbers)
-  static const Color surfaceSuccess = Color(0xFFECFDF5); // Emerald 50
-  static const Color surfaceError = Color(0xFFFEF2F2); // Red 50
-  static const Color surfaceWarning = Color(0xFFFFFBEB); // Amber 50
-  static const Color surfaceInfo = Color(0xFFEFF6FF); // Blue 50
+  // ── Status surfaces (backgrounds behind status text) ────────────────────
+  static const Color surfaceSuccess = Color(0xFFE8F5EC);
+  static const Color surfaceError = Color(0xFFFDECEC);
+  static const Color surfaceWarning = Color(0xFFFEF3E2);
+  static const Color surfaceInfo = Color(0xFFE6F0FA);
 
-  // Gradients
+  // ── Gradients (used sparingly: headers and hero cards only) ─────────────
   static const LinearGradient primaryGradient = LinearGradient(
-    colors: [primary, Color(0xFF4A90E2)],
+    colors: [Color(0xFF0B63B6), Color(0xFF0A4F94)],
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+  );
+
+  static const LinearGradient headerGradient = LinearGradient(
+    colors: [Color(0xFF0B63B6), Color(0xFF0E7C86)],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
 
   static const LinearGradient aiGradient = LinearGradient(
-    colors: [primary, accent],
+    colors: [Color(0xFF4F55C9), Color(0xFF0B63B6)],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
 
-  // Shadows
+  // ── Elevation ────────────────────────────────────────────────────────────
   static const List<BoxShadow> softShadow = [
     BoxShadow(
-      color: Color(0x0A000000),
-      blurRadius: 10,
+      color: Color(0x0F0F1E2E),
+      blurRadius: 12,
       offset: Offset(0, 4),
     ),
   ];

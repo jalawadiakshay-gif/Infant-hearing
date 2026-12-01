@@ -9,6 +9,8 @@ import 'package:infant_hearing_app/core/theme/app_text_styles.dart';
 import 'package:infant_hearing_app/data/models/v2/app_user.dart';
 import 'package:infant_hearing_app/features/parent/providers/parent_provider.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/services.dart';
+import 'package:infant_hearing_app/core/providers/app_provider.dart';
 import 'package:infant_hearing_app/shared/widgets/app_button.dart';
 import 'package:infant_hearing_app/shared/widgets/app_text_field.dart';
 import 'package:infant_hearing_app/shared/widgets/app_card.dart';
@@ -36,16 +38,23 @@ class _ParentProfileScreenState extends State<ParentProfileScreen> {
   String? _relationshipToChild;
 
   bool _declarationChecked = false;
+  bool _phoneVerified = false;
 
   @override
   void initState() {
     super.initState();
     final parentProvider = context.read<ParentProvider>();
-    final parent = parentProvider.parent;
-    final phone = FirebaseAuth.instance.currentUser?.phoneNumber ?? '';
+    // Pre-fill from whatever profile exists (incl. the auto-created one).
+    final parent = parentProvider.draft;
+    final phone = (FirebaseAuth.instance.currentUser?.phoneNumber ?? '').replaceFirst('+91', '');
+    _phoneVerified = phone.isNotEmpty;
 
-    _nameController = TextEditingController(text: parent?.name);
-    _phoneController = TextEditingController(text: parent?.phone ?? phone);
+    // Older versions saved "Parent / Caregiver" for parents who signed in by
+    // OTP — never offer it as their name.
+    final name = parent?.name == 'Parent / Caregiver' ? '' : parent?.name;
+    _nameController = TextEditingController(text: name);
+    _phoneController = TextEditingController(
+        text: phone.isNotEmpty ? phone : (parent?.phone ?? '').replaceFirst('+91', ''));
     _emailController = TextEditingController(text: parent?.email);
     _emergencyContactController = TextEditingController(text: parent?.emergencyContact);
     _preferredHospitalController = TextEditingController(text: parent?.preferredHospital);
@@ -80,8 +89,11 @@ class _ParentProfileScreenState extends State<ParentProfileScreen> {
         return;
       }
 
-      final parent = AppUser(
-        uid: FirebaseAuth.instance.currentUser?.uid ?? '',
+      // Built on the stored profile, so fields this form does not show
+      // (language, district, creation date…) are kept.
+      final base = context.read<ParentProvider>().draft ??
+          AppUser(uid: FirebaseAuth.instance.currentUser?.uid ?? '', role: 'parent', name: '', phone: '');
+      final parent = base.copyWith(
         role: 'parent',
         name: _nameController.text.trim(),
         phone: _phoneController.text.trim(),
@@ -100,7 +112,8 @@ class _ParentProfileScreenState extends State<ParentProfileScreen> {
       
       if (mounted) {
         if (success) {
-          context.go(RouteConstants.babyProfile);
+          // The router opens baby registration only if no child exists yet.
+          context.go(RouteConstants.mainLayout);
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -121,15 +134,10 @@ class _ParentProfileScreenState extends State<ParentProfileScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded),
-          onPressed: () async {
-            await FirebaseAuth.instance.signOut();
-            if (mounted) {
-              if (context.mounted) {
-                context.go(RouteConstants.phoneLogin);
-              }
-            }
-          },
+          tooltip: l10n.tr('signOut'),
+          icon: const Icon(Icons.logout_rounded),
+          // Leaving onboarding signs out cleanly (all session state cleared).
+          onPressed: () => context.read<AppProvider>().signOut(),
         ),
         title: Text(l10n.parentProfile),
       ),
@@ -140,20 +148,35 @@ class _ParentProfileScreenState extends State<ParentProfileScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              _OnboardingSteps(current: 0, labels: [l10n.tr('stepYourDetails'), l10n.tr('stepYourBaby')]),
+              const SizedBox(height: AppSpacing.l),
               Text(
                 l10n.completeProfileGuardian,
-                style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary),
-                textAlign: TextAlign.center,
+                style: AppTextStyles.bodyMedium,
               ),
-              const SizedBox(height: AppSpacing.xl),
+              const SizedBox(height: AppSpacing.l),
               
               _buildSectionTitle(l10n.basicInformation.toUpperCase()),
               AppCard(
                 child: Column(
                   children: [
-                    AppTextField(controller: _nameController, label: l10n.parentName, prefixIcon: Icons.person_outline),
+                    AppTextField(
+                      controller: _nameController,
+                      label: '${l10n.parentName} *',
+                      prefixIcon: Icons.person_outline,
+                      textCapitalization: TextCapitalization.words,
+                      validator: (v) => (v ?? '').trim().isEmpty ? l10n.tr('fieldRequiredShort') : null,
+                    ),
                     const SizedBox(height: AppSpacing.m),
-                    AppTextField(controller: _phoneController, label: l10n.parentPhone, prefixIcon: Icons.phone_outlined, readOnly: true),
+                    AppTextField(
+                      controller: _phoneController,
+                      label: '${l10n.parentPhone} *',
+                      prefixIcon: Icons.phone_outlined,
+                      keyboardType: TextInputType.phone,
+                      readOnly: _phoneVerified,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
+                      validator: (v) => RegExp(r'^[6-9]\d{9}$').hasMatch((v ?? '').trim()) ? null : l10n.tr('invalidPhone10'),
+                    ),
                     const SizedBox(height: AppSpacing.m),
                     AppTextField(controller: _emailController, label: l10n.emailOptional, prefixIcon: Icons.email_outlined),
                   ],
@@ -176,9 +199,20 @@ class _ParentProfileScreenState extends State<ParentProfileScreen> {
                       onChanged: (val) => setState(() => _relationshipToChild = val),
                     ),
                     const SizedBox(height: AppSpacing.m),
-                    AppTextField(controller: _emergencyContactController, label: l10n.emergencyContact, prefixIcon: Icons.contact_phone_outlined),
+                    AppTextField(
+                      controller: _emergencyContactController,
+                      label: l10n.emergencyContact,
+                      prefixIcon: Icons.contact_phone_outlined,
+                      keyboardType: TextInputType.phone,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
+                    ),
                     const SizedBox(height: AppSpacing.m),
-                    AppTextField(controller: _preferredHospitalController, label: l10n.preferredHospital, prefixIcon: Icons.add_box),
+                    AppTextField(
+                      controller: _preferredHospitalController,
+                      label: l10n.preferredHospital,
+                      prefixIcon: Icons.local_hospital_outlined,
+                      textCapitalization: TextCapitalization.words,
+                    ),
                   ],
                 ),
               ),
@@ -219,7 +253,7 @@ class _ParentProfileScreenState extends State<ParentProfileScreen> {
                     Expanded(
                       child: Text(
                         l10n.declarationText,
-                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        style: AppTextStyles.bodySmall.copyWith(color: AppColors.textPrimary),
                       ),
                     ),
                   ],
@@ -242,15 +276,35 @@ class _ParentProfileScreenState extends State<ParentProfileScreen> {
 
   Widget _buildSectionTitle(String title) {
     return Padding(
-      padding: const EdgeInsets.only(left: AppSpacing.s, bottom: AppSpacing.s),
-      child: Text(
-        title,
-        style: AppTextStyles.caption.copyWith(
-          fontWeight: FontWeight.bold,
-          color: AppColors.info,
-          letterSpacing: 1.0,
-        ),
-      ),
+      padding: const EdgeInsets.only(left: 2, bottom: AppSpacing.s),
+      child: Text(title, style: AppTextStyles.overline),
+    );
+  }
+}
+
+/// "Step 1 of 2" progress for onboarding.
+class _OnboardingSteps extends StatelessWidget {
+  final int current;
+  final List<String> labels;
+  const _OnboardingSteps({required this.current, required this.labels});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        for (var i = 0; i < labels.length; i++) ...[
+          if (i > 0) Expanded(child: Container(height: 2, color: i <= current ? AppColors.primary : AppColors.border)),
+          if (i > 0) const SizedBox(width: 6),
+          CircleAvatar(
+            radius: 14,
+            backgroundColor: i <= current ? AppColors.primary : AppColors.border,
+            child: Text('${i + 1}', style: AppTextStyles.caption.copyWith(color: Colors.white)),
+          ),
+          const SizedBox(width: 6),
+          Text(labels[i], style: AppTextStyles.caption.copyWith(color: i == current ? AppColors.primary : AppColors.textSecondary)),
+          if (i < labels.length - 1) const SizedBox(width: 6),
+        ],
+      ],
     );
   }
 }

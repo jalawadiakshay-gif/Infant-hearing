@@ -114,7 +114,7 @@ The project follows a **V2 modular architecture** with Firebase backend:
 | **PDF** | pdf + printing packages |
 | **Video** | video_compress (<5 MB target) |
 | **TTS/STT** | flutter_tts + speech_to_text |
-| **Animations** | flutter_animate + Lottie |
+| **Languages** | English (default), Hindi, Kannada, Marathi — switchable on the first screen, Home and Profile |
 
 ---
 

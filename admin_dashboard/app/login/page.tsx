@@ -1,112 +1,171 @@
 "use client";
 
 import { useState } from "react";
-import { signInWithEmailAndPassword } from "firebase/auth";
+import { sendPasswordResetEmail, signInWithEmailAndPassword } from "firebase/auth";
+import { Eye, EyeOff, Loader2, Lock, Mail, ShieldCheck } from "lucide-react";
 import { auth } from "@/lib/firebase";
-import { useRouter } from "next/navigation";
-import { Ear, Loader2, Lock, Mail } from "lucide-react";
+import { inputClass } from "@/components/ui";
+import { LogoMark } from "@/components/logo";
 import { cn } from "@/lib/utils";
+
+function friendlyError(code: string): string {
+  switch (code) {
+    case "auth/invalid-credential":
+    case "auth/wrong-password":
+    case "auth/user-not-found":
+    case "auth/invalid-email":
+      return "The e-mail or password is incorrect.";
+    case "auth/too-many-requests":
+      return "Too many attempts. Please wait a few minutes and try again.";
+    case "auth/network-request-failed":
+      return "No internet connection. Please check the network and try again.";
+    case "auth/user-disabled":
+      return "This account has been disabled.";
+    default:
+      return "Sign-in failed. Please try again.";
+  }
+}
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const router = useRouter();
+  const [info, setInfo] = useState("");
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError("");
-
+    setInfo("");
     try {
-      await signInWithEmailAndPassword(auth, email, password);
-      router.push("/");
-    } catch (err: any) {
-      setError(err.message || "Failed to log in. Please check your credentials.");
+      await signInWithEmailAndPassword(auth, email.trim(), password);
+      // The auth guard checks administrator access and opens the dashboard.
+    } catch (err) {
+      setError(friendlyError((err as { code?: string }).code ?? ""));
       setLoading(false);
     }
   };
 
-  return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden bg-slate-50 dark:bg-slate-950 transition-colors duration-200">
-      {/* Background blobs */}
-      <div className="absolute top-1/4 -left-10 w-96 h-96 bg-sky-200/40 dark:bg-sky-900/20 rounded-full blur-[100px] pointer-events-none" />
-      <div className="absolute bottom-1/4 -right-10 w-96 h-96 bg-emerald-200/30 dark:bg-emerald-900/20 rounded-full blur-[100px] pointer-events-none" />
+  const handleReset = async () => {
+    setError("");
+    setInfo("");
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
+      setError("Enter your e-mail address above first.");
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setInfo(`If ${email.trim()} has an account, a password reset link has been sent.`);
+    } catch (err) {
+      setError(friendlyError((err as { code?: string }).code ?? ""));
+    }
+  };
 
-      <div className="w-full max-w-md relative z-10">
-        <div className="bg-white dark:bg-slate-900 rounded-3xl p-8 shadow-xl border border-slate-200 dark:border-slate-800 transition-colors duration-200">
-          
-          <div className="flex flex-col items-center mb-8">
-            <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-5 shadow-sm border border-sky-100 dark:border-sky-900/50 bg-gradient-to-br from-sky-50 to-sky-100 dark:from-sky-900/20 dark:to-sky-800/20">
-              <Ear className="w-7 h-7 text-sky-600 dark:text-sky-400" />
-            </div>
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-1">Welcome Back</h1>
-            <p className="text-sm font-medium text-slate-500 dark:text-slate-400">Sign in to Baalshravya Admin</p>
+  return (
+    <div className="flex min-h-screen bg-canvas">
+      {/* Left: programme panel (desktop) */}
+      <div className="hidden w-1/2 flex-col justify-between bg-gradient-to-br from-brand-700 to-care-700 p-12 text-white lg:flex">
+        <div className="flex items-center gap-3">
+          <LogoMark className="h-12 w-12 rounded-xl shadow-md ring-1 ring-white/30" />
+          <span className="text-lg font-bold">Baalshravya</span>
+        </div>
+        <div>
+          <h2 className="text-3xl font-bold leading-tight">Early hearing screening for every newborn</h2>
+          <p className="mt-3 max-w-md text-white/85">
+            Track screening coverage, referrals and follow-up visits across the programme — and make sure no baby misses
+            the 1-3-6 goals.
+          </p>
+          <ul className="mt-6 space-y-2 text-sm text-white/90">
+            <li>• Screen by 1 month</li>
+            <li>• Diagnose by 3 months</li>
+            <li>• Start support by 6 months</li>
+          </ul>
+        </div>
+        <p className="text-xs text-white/70">For authorised programme staff only.</p>
+      </div>
+
+      {/* Right: form */}
+      <div className="flex flex-1 items-center justify-center p-4">
+        <div className="w-full max-w-sm">
+          <div className="mb-8">
+            <h1 className="text-2xl font-bold text-ink">Sign in</h1>
+            <p className="mt-1 text-sm text-slate-600">Baalshravya programme dashboard</p>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-5">
+          <form onSubmit={handleLogin} className="space-y-4" noValidate>
             {error && (
-              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-rose-700 dark:text-rose-400 text-sm font-semibold text-center shadow-sm">
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
                 {error}
               </div>
             )}
+            {info && (
+              <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+                {info}
+              </div>
+            )}
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-600 dark:text-slate-400 ml-1 uppercase tracking-wider">Email Address</label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-slate-700">E-mail address</span>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                  <Mail className="h-4 w-4 text-slate-400 dark:text-slate-500" />
-                </div>
+                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
                 <input
                   type="email"
+                  autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-sky-400 dark:focus:border-sky-500 focus:ring-4 focus:ring-sky-50 dark:focus:ring-sky-900/20 transition-all shadow-sm font-medium"
-                  placeholder="admin@example.com"
+                  className={cn(inputClass, "h-11 pl-9")}
+                  placeholder="name@health.gov.in"
                   required
                 />
               </div>
-            </div>
+            </label>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-600 dark:text-slate-400 ml-1 uppercase tracking-wider">Password</label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-slate-700">Password</span>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                  <Lock className="h-4 w-4 text-slate-400 dark:text-slate-500" />
-                </div>
+                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
                 <input
-                  type="password"
+                  type={show ? "text" : "password"}
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-sky-400 dark:focus:border-sky-500 focus:ring-4 focus:ring-sky-50 dark:focus:ring-sky-900/20 transition-all shadow-sm font-medium"
-                  placeholder="••••••••"
+                  className={cn(inputClass, "h-11 pl-9 pr-10")}
                   required
                 />
+                <button
+                  type="button"
+                  onClick={() => setShow((s) => !s)}
+                  aria-label={show ? "Hide password" : "Show password"}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1.5 text-slate-500 hover:text-slate-800"
+                >
+                  {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
               </div>
+            </label>
+
+            <div className="flex justify-end">
+              <button type="button" onClick={handleReset} className="text-sm font-medium text-brand-700 hover:underline">
+                Forgot password?
+              </button>
             </div>
 
             <button
               type="submit"
-              disabled={loading}
-              className="w-full py-3.5 px-4 mt-4 rounded-xl text-sm font-bold text-white transition-all flex justify-center items-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed shadow-md hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 bg-gradient-to-br from-sky-500 to-blue-500 dark:from-sky-600 dark:to-blue-600"
+              disabled={loading || !email || !password}
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-brand-600 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {loading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Signing in...
-                </>
-              ) : (
-                "Sign In"
-              )}
+              {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+              {loading ? "Signing in…" : "Sign in"}
             </button>
           </form>
 
+          <p className="mt-8 flex items-center gap-2 text-xs text-slate-500">
+            <ShieldCheck className="h-4 w-4 text-care-600" aria-hidden />
+            Access is limited to programme administrators. Patient information is confidential.
+          </p>
         </div>
-        
-        <p className="text-center text-xs font-medium text-slate-500 dark:text-slate-400 mt-6 flex items-center justify-center gap-1.5">
-          <Lock className="w-3 h-3" /> Authorized personnel only. Secure connection.
-        </p>
       </div>
     </div>
   );
