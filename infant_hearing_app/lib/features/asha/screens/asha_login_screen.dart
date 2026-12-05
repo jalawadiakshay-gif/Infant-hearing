@@ -56,6 +56,15 @@ class _AshaLoginScreenState extends State<AshaLoginScreen> {
     if (ok) await app.initializeApp(); // router opens the dashboard
   }
 
+  /// For workers who linked their Google account in Profile.
+  Future<void> _handleGoogle() async {
+    FocusScope.of(context).unfocus();
+    final provider = context.read<AshaProvider>();
+    final app = context.read<AppProvider>();
+    final ok = await provider.loginWithGoogle();
+    if (ok) await app.initializeApp(); // router opens the dashboard
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -148,6 +157,34 @@ class _AshaLoginScreenState extends State<AshaLoginScreen> {
                           )
                         : Text(l.tr('signIn')),
                   ),
+                  const SizedBox(height: AppSpacing.l),
+                  Row(
+                    children: [
+                      const Expanded(child: Divider()),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
+                        child: Text(l.or, style: AppTextStyles.caption),
+                      ),
+                      const Expanded(child: Divider()),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.l),
+                  OutlinedButton.icon(
+                    onPressed: loading ? null : _handleGoogle,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      side: const BorderSide(color: AppColors.border, width: 1.5),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      backgroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.g_mobiledata_rounded, size: 32, color: Colors.blue),
+                    label: Text(
+                      l.tr('signInGoogle'),
+                      style: AppTextStyles.button.copyWith(color: AppColors.textPrimary, fontSize: 16),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.s),
+                  Text(l.tr('ashaGoogleHint'), style: AppTextStyles.bodySmall, textAlign: TextAlign.center),
                   const SizedBox(height: AppSpacing.xl),
                   NoticeBanner(
                     icon: Icons.help_outline_rounded,

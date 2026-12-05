@@ -10,7 +10,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --no-warnings --test tests/analytics.test.mjs tests/labels.test.mjs",
+    "test": "node --experimental-strip-types --no-warnings --test tests/analytics.test.mjs tests/labels.test.mjs tests/share.test.mjs tests/asha-delete.test.mjs",
     "questions": "node scripts/generate-question-bank.mjs"
   },
   "dependencies": {

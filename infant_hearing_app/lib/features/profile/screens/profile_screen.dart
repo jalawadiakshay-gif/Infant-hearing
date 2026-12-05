@@ -108,6 +108,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: _changePin,
                   ),
+                  const Divider(height: 1, indent: AppSpacing.l, endIndent: AppSpacing.l),
+                  Builder(builder: (context) {
+                    final google = context.watch<AuthProvider>().linkedGoogleEmail;
+                    return ListTile(
+                      leading: const Icon(Icons.g_mobiledata_rounded, size: 30),
+                      title: Text(l.tr(google == null ? 'googleLinkTitle' : 'googleLinkedTitle')),
+                      subtitle: Text(google ?? l.tr('googleLinkSub')),
+                      trailing: google == null
+                          ? const Icon(Icons.chevron_right_rounded)
+                          : const Icon(Icons.check_circle_rounded, color: AppColors.success),
+                      onTap: google == null ? _linkGoogle : null,
+                    );
+                  }),
                 ],
               ],
             ),
@@ -173,10 +186,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: Text(l.tr('authRemoveAccount'), style: const TextStyle(color: AppColors.textSecondary)),
           ),
           const SizedBox(height: AppSpacing.l),
-          Center(child: Text('Baalshravya · v1.0.0', style: AppTextStyles.bodySmall)),
+          Center(child: Text('Baalshravya · v1.0.1', style: AppTextStyles.bodySmall)),
         ],
       ),
     );
+  }
+
+  /// ASHA workers: link a Google account so they can sign in with Google
+  /// next time (same account and records as the ASHA ID and PIN).
+  Future<void> _linkGoogle() async {
+    final l = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final error = await context.read<AuthProvider>().linkGoogleAccount();
+    if (!mounted || error == '') return; // cancelled
+    messenger.showSnackBar(SnackBar(
+      content: Text(l.tr(error ?? 'googleLinkDone')),
+      backgroundColor: error == null ? AppColors.success : AppColors.error,
+    ));
   }
 
   Future<void> _changePin() async {

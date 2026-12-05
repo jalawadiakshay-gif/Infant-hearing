@@ -789,6 +789,68 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  /// Lets the user choose a Google account (the chooser is always shown) and
+  /// returns its Firebase credential, or null when they cancel.
+  Future<AuthCredential?> pickGoogleCredential() async {
+    try {
+      await _googleSignIn.signOut();
+    } catch (_) {}
+    final account = await _googleSignIn.signIn();
+    if (account == null) return null;
+    final a = await account.authentication;
+    return GoogleAuthProvider.credential(accessToken: a.accessToken, idToken: a.idToken);
+  }
+
+  /// The Google account linked to the signed-in account, if any.
+  String? get linkedGoogleEmail {
+    for (final p in _auth.currentUser?.providerData ?? const <UserInfo>[]) {
+      if (p.providerId == 'google.com') return p.email ?? '';
+    }
+    return null;
+  }
+
+  /// Links a Google account to the signed-in account, so an ASHA worker can
+  /// next time sign in with Google instead of the ASHA ID and PIN (same
+  /// account, same records). Returns null when linked, '' when the user
+  /// cancelled, otherwise a translation key.
+  Future<String?> linkGoogleAccount() async {
+    final u = _auth.currentUser;
+    if (u == null) return 'googleLinkFailed';
+    if (!await _checkOnline()) return 'googleLinkOffline';
+    try {
+      final credential = await pickGoogleCredential();
+      if (credential == null) return '';
+      await u.linkWithCredential(credential);
+      await u.reload();
+      notifyListeners();
+      return null;
+    } on FirebaseAuthException catch (e) {
+      switch (e.code) {
+        case 'provider-already-linked':
+          return null;
+        case 'credential-already-in-use':
+        case 'email-already-in-use':
+        case 'account-exists-with-different-credential':
+          return 'googleLinkInUse';
+        case 'network-request-failed':
+          return 'googleLinkOffline';
+        default:
+          debugPrint('[Auth] link Google failed: ${e.code}');
+          return 'googleLinkFailed';
+      }
+    } catch (e) {
+      debugPrint('[Auth] link Google failed: $e');
+      return 'googleLinkFailed';
+    }
+  }
+
+  /// Signs the Google session out (not the Firebase session).
+  Future<void> signOutGoogleOnly() async {
+    try {
+      await _googleSignIn.signOut();
+    } catch (_) {}
+  }
+
   /// Google sign-in needs internet and must not replace an account created offline.
   Future<bool> _googleAllowed() async {
     if (deviceAccount?.needsSetup ?? false) {

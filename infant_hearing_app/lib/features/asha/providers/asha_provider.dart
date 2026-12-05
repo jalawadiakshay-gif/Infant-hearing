@@ -11,6 +11,18 @@ import '../../auth/services/device_account_store.dart';
 
 enum AshaStatus { idle, loading, success, error }
 
+/// Result of checking the profile behind a Google sign-in on the ASHA screen.
+enum AshaGoogleCheck {
+  /// Linked to an ASHA worker: may continue.
+  asha,
+
+  /// No profile: this Google account was never linked to an ASHA worker.
+  notLinked,
+
+  /// A parent (or other) account: not an ASHA worker.
+  notAsha,
+}
+
 /// ASHA worker session.
 ///
 /// ASHA accounts are created by the programme administrator in the admin
@@ -127,6 +139,87 @@ class AshaProvider extends ChangeNotifier {
       return false;
     } finally {
       auth?.endSignIn();
+    }
+  }
+
+  /// What a Google sign-in on the ASHA screen may do with the profile found
+  /// for that Google account.
+  static AshaGoogleCheck checkGoogleProfile(AppUser? profile) {
+    if (profile == null) return AshaGoogleCheck.notLinked;
+    return profile.isAsha ? AshaGoogleCheck.asha : AshaGoogleCheck.notAsha;
+  }
+
+  /// Google sign-in for an ASHA worker who linked a Google account in
+  /// Profile (after signing in once with the ASHA ID and PIN). Only a Google
+  /// account linked to an ASHA profile may continue: anyone else is signed
+  /// out again, and an empty account the attempt just created is removed, so
+  /// nobody can make themselves an ASHA worker with Google.
+  Future<bool> loginWithGoogle() async {
+    _status = AshaStatus.loading;
+    _errorKey = null;
+    notifyListeners();
+    final auth = _authProvider;
+    if (auth == null) {
+      _fail('ashaErrInvalid');
+      return false;
+    }
+    if (auth.deviceAccount?.needsSetup ?? false) {
+      _fail('authFinishPendingFirst');
+      return false;
+    }
+    if (!await _firestoreService.isOnline()) {
+      _fail('authOfflineFirstSignIn');
+      return false;
+    }
+    await auth.beginSignIn();
+    try {
+      final credential = await auth.pickGoogleCredential();
+      if (credential == null) {
+        _status = AshaStatus.idle;
+        notifyListeners();
+        return false;
+      }
+      final result = await _auth.signInWithCredential(credential);
+      final profile = await _firestoreService.getCurrentUserCachedFirst();
+      final check = checkGoogleProfile(profile);
+      if (check != AshaGoogleCheck.asha) {
+        if (result.additionalUserInfo?.isNewUser ?? false) {
+          try {
+            await result.user?.delete();
+          } catch (_) {}
+        }
+        await _auth.signOut();
+        await auth.signOutGoogleOnly();
+        _fail(check == AshaGoogleCheck.notLinked ? 'ashaErrGoogleNotLinked' : 'ashaErrGoogleNotAsha');
+        return false;
+      }
+      _asha = profile;
+      final googleEmail = auth.linkedGoogleEmail ?? result.user?.email ?? '';
+      await auth.rememberSignIn(method: SignInMethod.google, login: googleEmail, role: 'asha', name: profile!.name);
+      _status = AshaStatus.success;
+      notifyListeners();
+      return true;
+    } on FirebaseAuthException catch (e) {
+      switch (e.code) {
+        case 'network-request-failed':
+          _fail('authOfflineFirstSignIn');
+          break;
+        case 'user-disabled':
+          _fail('ashaErrDisabled');
+          break;
+        case 'account-exists-with-different-credential':
+          _fail('ashaErrGoogleNotLinked');
+          break;
+        default:
+          _fail('ashaErrGoogleFailed');
+      }
+      return false;
+    } catch (e) {
+      debugPrint('[AshaProvider] Google sign-in failed: $e');
+      _fail('ashaErrGoogleFailed');
+      return false;
+    } finally {
+      auth.endSignIn();
     }
   }
 

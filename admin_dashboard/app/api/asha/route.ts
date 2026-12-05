@@ -5,6 +5,7 @@ import { db, getAdminAuth } from "@/lib/firebase-admin";
 import { requireAdmin } from "@/lib/require-admin";
 import { FieldValue } from "firebase-admin/firestore";
 import { loadRecords, serverError } from "@/lib/server/records";
+import { deletionBlockers } from "@/lib/asha-delete";
 import type { AshaPerformance } from "@/lib/types";
 
 /**
@@ -166,5 +167,55 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ ok: true });
   } catch (err) {
     return serverError("api/asha PATCH", err);
+  }
+}
+
+/**
+ * Deletes an ASHA worker's account (sign-in + profile), for mistakes and test
+ * accounts. Refused while the worker has any babies, screenings, referrals or
+ * home visits: such a worker is disabled instead, so no baby is left without
+ * an ASHA worker. `DELETE /api/asha?uid=…`
+ */
+export async function DELETE(req: Request) {
+  const auth = await requireAdmin(req);
+  if ("error" in auth) return auth.error;
+
+  const uid = (new URL(req.url).searchParams.get("uid") ?? "").trim();
+  if (!uid) return NextResponse.json({ error: "uid is required" }, { status: 400 });
+
+  try {
+    const ref = db.collection("users").doc(uid);
+    const profile = await ref.get();
+    if (!profile.exists || profile.data()?.role !== "asha") {
+      return NextResponse.json({ error: "Not an ASHA worker account" }, { status: 404 });
+    }
+
+    const count = async (collection: string, field: string) =>
+      (await db.collection(collection).where(field, "==", uid).count().get()).data().count;
+    const [babies, screenings, referrals, visits] = await Promise.all([
+      count("children", "createdBy"),
+      count("screenings", "conductedBy"),
+      count("referrals", "ashaId"),
+      count("followups", "ashaId"),
+    ]);
+    const blockers = deletionBlockers({ babies, screenings, referrals, visits });
+    if (blockers.length > 0) {
+      return NextResponse.json(
+        { error: `This worker has ${blockers.join(", ")}, so the account cannot be deleted. Disable it instead.`, blockers },
+        { status: 409 },
+      );
+    }
+
+    // Sign-in first (also removes a linked Google login), then the profile —
+    // a retry after a half-finished delete still completes.
+    try {
+      await getAdminAuth().deleteUser(uid);
+    } catch (err) {
+      if ((err as { code?: string }).code !== "auth/user-not-found") throw err;
+    }
+    await ref.delete();
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return serverError("api/asha DELETE", err);
   }
 }

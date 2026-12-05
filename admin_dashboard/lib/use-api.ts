@@ -63,12 +63,17 @@ export function useApi<T>(path: string | null) {
 }
 
 /** Sends a JSON request (POST / PATCH) and returns the parsed body or throws. */
-export async function sendJson<T = unknown>(path: string, method: "POST" | "PATCH", body: unknown): Promise<T> {
-  const res = await authFetch(path, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+export async function sendJson<T = unknown>(
+  path: string,
+  method: "POST" | "PATCH" | "DELETE",
+  body?: unknown,
+): Promise<T> {
+  const res = await authFetch(
+    path,
+    body === undefined
+      ? { method }
+      : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+  );
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((data as { error?: string }).error ?? `Request failed (${res.status})`);
   return data as T;
