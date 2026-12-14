@@ -24,6 +24,13 @@ class AppUser {
   final String? phc;
   final DateTime? createdAt;
 
+  /// When this person asked for the account and its records to be deleted
+  /// (Profile → Delete my account); null if they have not. The programme team
+  /// carries it out from the admin dashboard. Written only by
+  /// [AppFirestoreService.setDeletionRequest], never by [toFirestore], so a
+  /// profile save cannot cancel or invent a request.
+  final DateTime? deletionRequestedAt;
+
   const AppUser({
     required this.uid,
     required this.name,
@@ -43,12 +50,15 @@ class AppUser {
     this.ashaId,
     this.phc,
     this.createdAt,
+    this.deletionRequestedAt,
   });
 
-  factory AppUser.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+  factory AppUser.fromFirestore(DocumentSnapshot doc) =>
+      AppUser.fromMap(doc.id, doc.data() as Map<String, dynamic>);
+
+  factory AppUser.fromMap(String uid, Map<String, dynamic> data) {
     return AppUser(
-      uid: doc.id,
+      uid: uid,
       name: data['name'] ?? '',
       phone: data['phone'] ?? '',
       role: data['role'] ?? 'parent',
@@ -66,6 +76,7 @@ class AppUser {
       ashaId: data['ashaId'] as String?,
       phc: data['phc'] as String?,
       createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
+      deletionRequestedAt: (data['deletionRequestedAt'] as Timestamp?)?.toDate(),
     );
   }
 
@@ -130,8 +141,32 @@ class AppUser {
       ashaId: ashaId ?? this.ashaId,
       phc: phc ?? this.phc,
       createdAt: createdAt,
+      deletionRequestedAt: deletionRequestedAt,
     );
   }
+
+  /// This profile with a deletion request made at [at] (null: withdrawn).
+  AppUser withDeletionRequest(DateTime? at) => AppUser(
+        uid: uid,
+        name: name,
+        phone: phone,
+        role: role,
+        lang: lang,
+        district: district,
+        village: village,
+        fcmToken: fcmToken,
+        email: email,
+        relationshipToChild: relationshipToChild,
+        emergencyContact: emergencyContact,
+        preferredHospital: preferredHospital,
+        detailedAddress: detailedAddress,
+        city: city,
+        state: state,
+        ashaId: ashaId,
+        phc: phc,
+        createdAt: createdAt,
+        deletionRequestedAt: at,
+      );
 
   bool get isAsha => role == 'asha';
   bool get isAdmin => role == 'admin';

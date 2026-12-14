@@ -6,6 +6,7 @@ import 'package:infant_hearing_app/core/constants/route_constants.dart';
 import 'package:infant_hearing_app/core/localization/app_localizations.dart';
 import 'package:infant_hearing_app/core/providers/navigation_provider.dart';
 import 'package:infant_hearing_app/core/services/notification_service.dart';
+import 'package:infant_hearing_app/core/update/update_widgets.dart';
 import 'package:infant_hearing_app/features/asha/providers/asha_provider.dart';
 import 'package:infant_hearing_app/features/asha/screens/asha_dashboard_screen.dart';
 import 'package:infant_hearing_app/features/care/providers/care_provider.dart';
@@ -161,6 +162,7 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          const UpdateBanner(),
           const OfflineBanner(),
           DecoratedBox(
             decoration: const BoxDecoration(

@@ -14,6 +14,7 @@ import 'package:infant_hearing_app/core/localization/app_localizations.dart';
 import 'package:infant_hearing_app/core/providers/language_provider.dart';
 import 'package:infant_hearing_app/core/providers/app_provider.dart';
 import 'package:infant_hearing_app/core/theme/app_theme.dart';
+import 'package:infant_hearing_app/core/update/update_widgets.dart';
 
 class InfantHearingApp extends StatefulWidget {
   const InfantHearingApp({super.key});
@@ -108,6 +109,9 @@ class _InfantHearingAppState extends State<InfantHearingApp> {
               GlobalCupertinoLocalizations.delegate,
             ],
             routerConfig: _router, // Use the stable router instance
+            // A build older than the programme allows shows only the
+            // "please update" page.
+            builder: (context, child) => UpdateGate(child: child ?? const SizedBox.shrink()),
           );
         },
     );

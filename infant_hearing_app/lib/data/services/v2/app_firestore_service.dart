@@ -13,6 +13,10 @@ import 'package:infant_hearing_app/data/models/v2/child.dart';
 import 'package:infant_hearing_app/data/models/v2/screening.dart';
 import 'package:infant_hearing_app/data/models/v2/referral.dart';
 import 'package:infant_hearing_app/data/models/v2/followup.dart';
+import 'package:infant_hearing_app/core/utils/combine_latest.dart';
+import 'package:infant_hearing_app/data/services/v2/child_lists.dart';
+
+export 'package:infant_hearing_app/data/services/v2/child_lists.dart' show ChildrenSnapshot;
 
 // ── Video size limits ──────────────────────────────────────────────────────
 /// Target after compression (used when re-encoding is needed).
@@ -60,6 +64,14 @@ class AppFirestoreService implements ScreeningMediaUploader {
   final Uuid _uuid = const Uuid();
 
   // ─── Users ─────────────────────────────────────────────────────────────────
+
+  /// Whether the admin dashboard recorded the account [uid] as deleted
+  /// (`deletedAccounts/{uid}`, which holds only the time). Asks the server,
+  /// never the local copy; throws when it cannot be asked (e.g. offline).
+  Future<bool> isAccountDeleted(String uid) async {
+    final doc = await _db.collection('deletedAccounts').doc(uid).get(const GetOptions(source: Source.server));
+    return doc.exists;
+  }
 
   /// Get the current user's profile
   Future<AppUser?> getCurrentUser() async {
@@ -126,42 +138,50 @@ class AppFirestoreService implements ScreeningMediaUploader {
         ));
   }
 
-  // ─── Children ──────────────────────────────────────────────────────────────
-
-  /// Get stream of children for a specific ASHA worker
-  Stream<List<Child>> getChildrenForAsha(String ashaUid) {
-    return _db
-        .collection('children')
-        .where('createdBy', isEqualTo: ashaUid)
-        .orderBy('createdAt', descending: true)
-        .snapshots()
-        .map((snapshot) => snapshot.docs
-            .map((doc) => Child.fromFirestore(doc))
-            .toList());
+  /// Records (or, with [at] null, withdraws) the user's request to delete
+  /// the account and its records. The app cannot delete records itself (the
+  /// security rules forbid it); the programme team does it from the admin
+  /// dashboard, which lists every profile with `deletionRequestedAt`.
+  /// Device time, not a server timestamp: the app reads it back, also offline.
+  Future<void> setDeletionRequest(String uid, DateTime? at) async {
+    await _commit(_db.collection('users').doc(uid).set(
+          {'deletionRequestedAt': at == null ? FieldValue.delete() : Timestamp.fromDate(at)},
+          SetOptions(merge: true),
+        ));
   }
 
-  /// Children registered by [uid], with whether the snapshot came only from
-  /// the local cache (used to avoid treating "not loaded yet" as "none").
+  // ─── Children ──────────────────────────────────────────────────────────────
+
+  /// The babies [uid] registered, with whether the answer came only from the
+  /// phone's cache (used to avoid treating "not loaded yet" as "none"). For
+  /// an ASHA worker ([includeAssigned]) also the babies the programme
+  /// assigned to them — usually babies their families registered.
   ///
   /// Sorted on the device (newest first) so the list never depends on a
   /// composite index being deployed.
-  Stream<({List<Child> children, bool fromCache})> watchChildren(String uid) {
-    return _db
+  Stream<ChildrenSnapshot> watchChildren(String uid, {bool includeAssigned = false}) {
+    Stream<ChildrenSnapshot> where(String field) => _db
         .collection('children')
-        .where('createdBy', isEqualTo: uid)
+        .where(field, isEqualTo: uid)
         .snapshots(includeMetadataChanges: true)
         .map((snapshot) => (
-              children: snapshot.docs.map((doc) => Child.fromFirestore(doc)).toList()
-                ..sort((a, b) {
-                  // Just-created records have no server time yet: list them first.
-                  final ta = a.createdAt, tb = b.createdAt;
-                  if (ta == null && tb == null) return 0;
-                  if (ta == null) return -1;
-                  if (tb == null) return 1;
-                  return tb.compareTo(ta);
-                }),
+              children: snapshot.docs.map((doc) => Child.fromFirestore(doc)).toList(),
               fromCache: snapshot.metadata.isFromCache,
             ));
+
+    final own = where('createdBy').map((s) => (children: sortNewestFirst(s.children), fromCache: s.fromCache));
+    if (!includeAssigned) return own;
+    // A failing second list (e.g. security rules older than this app) must
+    // never hide the worker's own babies: it then counts as "none assigned".
+    final assigned = where('assignedAsha').transform(
+      StreamTransformer<ChildrenSnapshot, ChildrenSnapshot>.fromHandlers(
+        handleError: (Object e, StackTrace _, EventSink<ChildrenSnapshot> sink) {
+          debugPrint('[AppFirestoreService] assigned babies not available: $e');
+          sink.add((children: const <Child>[], fromCache: false));
+        },
+      ),
+    );
+    return combineLatest2(own, assigned, mergeOwnAndAssigned);
   }
 
   /// Profile of the signed-in user, answered from the device cache when
@@ -508,6 +528,11 @@ class AppFirestoreService implements ScreeningMediaUploader {
       } catch (_) {
         // Connectivity check unavailable — just try.
       }
+      // Storage takes a screening's files only once the screening itself is
+      // in Firestore (storage.rules checks who did the test), so a screening
+      // saved offline goes up first. If that takes too long, try anyway: a
+      // refused upload stays in the queue for the next try.
+      await waitForSync(timeout: const Duration(seconds: 15));
     }
 
     // ── 1. VIDEO ───────────────────────────────────────────────────────────
@@ -580,19 +605,6 @@ class AppFirestoreService implements ScreeningMediaUploader {
   }
 
   // ─── Referrals ─────────────────────────────────────────────────────────────
-
-  /// Get pending referrals for an ASHA worker
-  Stream<List<Referral>> getPendingReferrals(String ashaUid) {
-    return _db
-        .collection('referrals')
-        .where('ashaId', isEqualTo: ashaUid)
-        .where('status', isEqualTo: 'pending')
-        .orderBy('date', descending: true)
-        .snapshots()
-        .map((snapshot) => snapshot.docs
-            .map((doc) => Referral.fromFirestore(doc))
-            .toList());
-  }
 
   /// Get all referrals for a child (newest first). Sorted on the device so
   /// no composite index is required.
@@ -667,19 +679,6 @@ class AppFirestoreService implements ScreeningMediaUploader {
           ..sort((a, b) => a.visitDate.compareTo(b.visitDate)));
   }
 
-  /// Get upcoming/overdue followups for an ASHA worker
-  Stream<List<Followup>> getPendingFollowups(String ashaUid) {
-    return _db
-        .collection('followups')
-        .where('ashaId', isEqualTo: ashaUid)
-        .where('completed', isEqualTo: false)
-        .orderBy('visitDate', descending: false)
-        .snapshots()
-        .map((snapshot) => snapshot.docs
-            .map((doc) => Followup.fromFirestore(doc))
-            .toList());
-  }
-
   /// Follow-ups for one child (open and completed), soonest first.
   Stream<List<Followup>> getFollowupsForChild(String childId) {
     return _db
@@ -708,11 +707,13 @@ class AppFirestoreService implements ScreeningMediaUploader {
     }));
   }
 
-  /// Mark followup as completed
-  Future<void> completeFollowup(String followupId, {String? notes, String? outcome}) async {
+  /// Marks a visit done. [completedBy] credits the visit to whoever did it
+  /// (the assigned ASHA worker may close a visit the family's screening made).
+  Future<void> completeFollowup(String followupId, {String? notes, String? outcome, String? completedBy}) async {
     final updates = <String, dynamic>{
       'completed': true,
       'completedAt': Timestamp.now(), // device time: counted offline (monthly report)
+      if (completedBy != null) 'completedBy': completedBy,
     };
     if (notes != null) updates['notes'] = notes;
     if (outcome != null) updates['outcome'] = outcome;
@@ -776,6 +777,8 @@ class AppFirestoreService implements ScreeningMediaUploader {
         await _commit(doc.reference.update({
           'completed': true,
           'completedAt': Timestamp.now(),
+          // The person whose screening replaced the visit (monthly report).
+          'completedBy': s.conductedBy,
           'notes': '${f.notes ?? ''} [Closed automatically: new screening recorded]'.trim(),
         }), timeout: const Duration(seconds: 4));
       }

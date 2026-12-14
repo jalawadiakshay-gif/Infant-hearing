@@ -43,8 +43,9 @@ class BoaNativeBridge {
     return (r ?? const {}).cast<String, dynamic>();
   }
 
-  /// Sets media volume to maximum so the calibrated stimulus levels are played
-  /// as designed. Returns false if not supported/allowed.
+  /// Sets media volume to maximum so the stimulus levels are played as designed
+  /// (their loudness has not yet been measured per phone model). Returns false
+  /// if not supported/allowed.
   static Future<bool> maximizeMediaVolume() async {
     if (!isSupported) return false;
     try {

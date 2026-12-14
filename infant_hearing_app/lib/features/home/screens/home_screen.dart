@@ -90,6 +90,7 @@ class HomeScreen extends StatelessWidget {
                   ChildCard(
                     child: child,
                     nextVisit: nextVisit,
+                    showAsha: true,
                     onTap: () => ScreeningLauncher.detail(context, child),
                   ),
                   const SizedBox(height: AppSpacing.m),

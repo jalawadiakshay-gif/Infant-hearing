@@ -1,6 +1,6 @@
 name: infant_hearing_app
 description: Baalshravya — Early Infant Hearing Detection System
-version: 1.0.1+2
+version: 1.0.3+4
 publish_to: 'none'
 
 environment:
@@ -31,6 +31,7 @@ dependencies:
   firebase_auth: ^5.3.1
   cloud_firestore: ^5.4.4
   firebase_storage: ^12.3.2
+  firebase_crashlytics: ^4.3.10  # crash reports from field phones (release builds only)
   google_sign_in: ^6.2.1
 
   # 'any' lets flutter_localizations resolve intl internally without conflict
@@ -41,7 +42,6 @@ dependencies:
   sensors_plus: ^4.0.2         # Accelerometer — startle jerk detection
   path_provider: ^2.1.3
   google_mlkit_face_detection: ^0.11.0
-  google_mlkit_pose_detection: ^0.12.0
   google_fonts: ^6.2.1
 
   pdf: ^3.11.1
@@ -52,6 +52,7 @@ dependencies:
   flutter_local_notifications: ^17.1.2
   timezone: ^0.9.4             # scheduled follow-up reminders
   video_compress: ^3.1.2       # Compress BOA recordings to <5 MB before upload
+  package_info_plus: ^10.2.2   # real app version in Profile / support messages
 
 dev_dependencies:
   flutter_test:

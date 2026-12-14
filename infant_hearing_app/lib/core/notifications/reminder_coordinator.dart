@@ -2,9 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-import '../../data/models/v2/followup.dart';
-import '../../data/models/v2/referral.dart';
-import '../../data/services/v2/app_firestore_service.dart';
 import '../../data/services/v2/media_upload_queue.dart';
 import '../../features/baby/providers/baby_provider.dart';
 import '../../features/care/providers/care_provider.dart';
@@ -19,8 +16,9 @@ import 'reminder_planner.dart';
 /// Re-plans (debounced) whenever babies, visits, referrals, pending uploads,
 /// the language or a notification switch change, and each time the app is
 /// opened — so a finished task stops reminding and texts follow the chosen
-/// language. Parents' visits and referrals are watched per baby, so they are
-/// reminded even when an ASHA worker did the screening.
+/// language. CareProvider already holds the visits and referrals that others
+/// add for the user's babies (a parent is reminded of the visits the ASHA
+/// worker scheduled, and an ASHA worker of those of babies assigned to them).
 class ReminderCoordinator with WidgetsBindingObserver {
   ReminderCoordinator({
     required AppProvider app,
@@ -28,14 +26,12 @@ class ReminderCoordinator with WidgetsBindingObserver {
     required CareProvider care,
     required LanguageProvider language,
     required MediaUploadQueue uploads,
-    required AppFirestoreService firestore,
     NotificationService? notifications,
   })  : _app = app,
         _babies = babies,
         _care = care,
         _language = language,
         _uploads = uploads,
-        _fs = firestore,
         _notifications = notifications ?? NotificationService.instance;
 
   final AppProvider _app;
@@ -43,13 +39,7 @@ class ReminderCoordinator with WidgetsBindingObserver {
   final CareProvider _care;
   final LanguageProvider _language;
   final MediaUploadQueue _uploads;
-  final AppFirestoreService _fs;
   final NotificationService _notifications;
-
-  final Map<String, StreamSubscription<List<Followup>>> _childFollowupSubs = {};
-  final Map<String, StreamSubscription<List<Referral>>> _childReferralSubs = {};
-  final Map<String, List<Followup>> _childFollowups = {};
-  final Map<String, List<Referral>> _childReferrals = {};
 
   Timer? _debounce;
   bool _running = false;
@@ -57,26 +47,25 @@ class ReminderCoordinator with WidgetsBindingObserver {
   AppLocalizations? _strings;
 
   void start() {
-    _app.addListener(_onBabies);
-    _babies.addListener(_onBabies);
+    _app.addListener(_onChange);
+    _babies.addListener(_onChange);
     _care.addListener(_onChange);
     _language.addListener(_onChange);
     _uploads.pendingCount.addListener(_onChange);
     _notifications.settingsRevision.addListener(_onChange);
     WidgetsBinding.instance.addObserver(this);
-    _onBabies();
+    _onChange();
   }
 
   void dispose() {
     _debounce?.cancel();
-    _app.removeListener(_onBabies);
-    _babies.removeListener(_onBabies);
+    _app.removeListener(_onChange);
+    _babies.removeListener(_onChange);
     _care.removeListener(_onChange);
     _language.removeListener(_onChange);
     _uploads.pendingCount.removeListener(_onChange);
     _notifications.settingsRevision.removeListener(_onChange);
     WidgetsBinding.instance.removeObserver(this);
-    _syncChildWatchers(const {});
   }
 
   @override
@@ -85,45 +74,9 @@ class ReminderCoordinator with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) _onChange();
   }
 
-  void _onBabies() {
-    final parent = _app.isInitialized && !_app.isAsha;
-    _syncChildWatchers(parent ? {for (final c in _babies.babies) c.childId} : const {});
-    _onChange();
-  }
-
   void _onChange() {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 1500), _plan);
-  }
-
-  /// Parents: watch visits and referrals of each of their babies.
-  void _syncChildWatchers(Set<String> childIds) {
-    for (final id in _childFollowupSubs.keys.toList()) {
-      if (childIds.contains(id)) continue;
-      _childFollowupSubs.remove(id)?.cancel();
-      _childReferralSubs.remove(id)?.cancel();
-      _childFollowups.remove(id);
-      _childReferrals.remove(id);
-    }
-    for (final id in childIds) {
-      if (_childFollowupSubs.containsKey(id)) continue;
-      _childFollowupSubs[id] = _fs.getFollowupsForChild(id).listen((list) {
-        _childFollowups[id] = list;
-        _onChange();
-      }, onError: (Object e) {
-        debugPrint('[Reminders] visits of $id: $e');
-        _childFollowups[id] ??= const [];
-        _onChange();
-      });
-      _childReferralSubs[id] = _fs.getReferralsForChild(id).listen((list) {
-        _childReferrals[id] = list;
-        _onChange();
-      }, onError: (Object e) {
-        debugPrint('[Reminders] referrals of $id: $e');
-        _childReferrals[id] ??= const [];
-        _onChange();
-      });
-    }
   }
 
   Future<AppLocalizations> _l10n() async {
@@ -157,8 +110,8 @@ class ReminderCoordinator with WidgetsBindingObserver {
         ReminderInputs(
           isAsha: isAsha,
           children: _babies.babies,
-          followups: isAsha ? _care.allFollowups : _merge(_care.allFollowups, _childFollowups.values, (f) => f.followupId),
-          referrals: isAsha ? _care.referrals : _merge(_care.referrals, _childReferrals.values, (r) => r.referralId),
+          followups: _care.allFollowups,
+          referrals: _care.referrals,
           pendingUploads: _uploads.pendingCount.value,
           now: DateTime.now(),
         ),
@@ -176,19 +129,7 @@ class ReminderCoordinator with WidgetsBindingObserver {
     }
   }
 
-  bool get _dataReady {
-    if (!_babies.isLoaded || !_care.isLoaded) return false;
-    if (_app.isAsha) return true;
-    return _babies.babies.every((c) => _childFollowups.containsKey(c.childId) && _childReferrals.containsKey(c.childId));
-  }
-
-  static List<T> _merge<T>(List<T> own, Iterable<List<T>> perChild, String Function(T) id) {
-    final byId = <String, T>{for (final x in own) id(x): x};
-    for (final list in perChild) {
-      for (final x in list) {
-        byId[id(x)] = x;
-      }
-    }
-    return byId.values.toList();
-  }
+  // Re-plan only from complete data: the babies, and the visits and
+  // referrals of the user and of every watched baby.
+  bool get _dataReady => _babies.isLoaded && _care.isLoaded;
 }

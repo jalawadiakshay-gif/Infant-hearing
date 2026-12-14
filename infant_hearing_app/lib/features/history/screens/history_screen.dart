@@ -154,6 +154,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           child: c,
                           nextVisit: nextVisit[c.childId],
                           showParent: isAsha,
+                          assignedToMe: isAsha && care.uid != null && c.isAssignedTo(care.uid!),
+                          showAsha: !isAsha,
                           onTap: () => ScreeningLauncher.detail(context, c),
                         ),
                         const SizedBox(height: AppSpacing.s),

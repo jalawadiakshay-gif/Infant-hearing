@@ -11,6 +11,7 @@ import '../../../data/models/v2/followup.dart';
 import '../../../data/models/v2/referral.dart';
 import '../../../shared/utils/contact_actions.dart';
 import '../../../shared/widgets/clinical_widgets.dart';
+import '../../../shared/widgets/sheet_controllers.dart';
 import '../../asha/providers/asha_provider.dart';
 import '../../parent/providers/parent_provider.dart';
 import '../providers/care_provider.dart';
@@ -37,6 +38,7 @@ void _toast(BuildContext context, String msg) {
 Future<void> showScheduleFollowupSheet(BuildContext context, Child child) async {
   final l = AppLocalizations.of(context);
   final care = context.read<CareProvider>();
+  // Disposed by SheetControllers once the sheet has closed.
   final notes = TextEditingController();
   var purpose = FollowupPurpose.general;
   DateTime visit = DateTime.now().add(const Duration(days: 7));
@@ -44,53 +46,56 @@ Future<void> showScheduleFollowupSheet(BuildContext context, Child child) async 
   final saved = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setSheet) => Padding(
-        padding: EdgeInsets.fromLTRB(
-            AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(l.tr('scheduleVisitTitle'), style: AppTextStyles.h3),
-            Text(child.name, style: AppTextStyles.bodyMedium),
-            const SizedBox(height: AppSpacing.l),
-            DropdownButtonFormField<String>(
-              initialValue: purpose,
-              decoration: InputDecoration(labelText: l.tr('visitPurpose')),
-              items: [
-                for (final p in [
-                  FollowupPurpose.general,
-                  FollowupPurpose.repeatQuestionnaire,
-                  FollowupPurpose.boa,
-                  FollowupPurpose.repeatBoa,
-                  FollowupPurpose.audiology,
-                ])
-                  DropdownMenuItem(value: p, child: Text(l.tr(followupPurposeKey(p)))),
-              ],
-              onChanged: (v) => setSheet(() => purpose = v ?? purpose),
-            ),
-            const SizedBox(height: AppSpacing.m),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final d = await pickVisitDate(ctx, initial: visit);
-                if (d != null) setSheet(() => visit = d);
-              },
-              icon: const Icon(Icons.event_rounded),
-              label: Text(l.tr('visitOn', {'date': _date.format(visit)})),
-            ),
-            const SizedBox(height: AppSpacing.m),
-            TextField(
-              controller: notes,
-              maxLines: 2,
-              decoration: InputDecoration(labelText: l.tr('notesOptional')),
-            ),
-            const SizedBox(height: AppSpacing.l),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(l.tr('scheduleVisitAction')),
-            ),
-          ],
+    builder: (ctx) => SheetControllers(
+      controllers: [notes],
+      child: StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(
+              AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(l.tr('scheduleVisitTitle'), style: AppTextStyles.h3),
+              Text(child.name, style: AppTextStyles.bodyMedium),
+              const SizedBox(height: AppSpacing.l),
+              DropdownButtonFormField<String>(
+                initialValue: purpose,
+                decoration: InputDecoration(labelText: l.tr('visitPurpose')),
+                items: [
+                  for (final p in [
+                    FollowupPurpose.general,
+                    FollowupPurpose.repeatQuestionnaire,
+                    FollowupPurpose.boa,
+                    FollowupPurpose.repeatBoa,
+                    FollowupPurpose.audiology,
+                  ])
+                    DropdownMenuItem(value: p, child: Text(l.tr(followupPurposeKey(p)))),
+                ],
+                onChanged: (v) => setSheet(() => purpose = v ?? purpose),
+              ),
+              const SizedBox(height: AppSpacing.m),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final d = await pickVisitDate(ctx, initial: visit);
+                  if (d != null) setSheet(() => visit = d);
+                },
+                icon: const Icon(Icons.event_rounded),
+                label: Text(l.tr('visitOn', {'date': _date.format(visit)})),
+              ),
+              const SizedBox(height: AppSpacing.m),
+              TextField(
+                controller: notes,
+                maxLines: 2,
+                decoration: InputDecoration(labelText: l.tr('notesOptional')),
+              ),
+              const SizedBox(height: AppSpacing.l),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l.tr('scheduleVisitAction')),
+              ),
+            ],
+          ),
         ),
       ),
     ),
@@ -104,7 +109,6 @@ Future<void> showScheduleFollowupSheet(BuildContext context, Child child) async 
     );
     if (context.mounted) _toast(context, l.tr('visitScheduled'));
   }
-  notes.dispose();
 }
 
 /// Record how a follow-up visit went.
@@ -114,6 +118,7 @@ Future<void> showScheduleFollowupSheet(BuildContext context, Child child) async 
 Future<void> showCompleteFollowupSheet(BuildContext context, Followup f) async {
   final l = AppLocalizations.of(context);
   final care = context.read<CareProvider>();
+  // Disposed by SheetControllers once the sheet has closed.
   final notes = TextEditingController(text: '');
   var choice = VisitOutcome.done;
   const notHome = 'not_home';
@@ -122,65 +127,68 @@ Future<void> showCompleteFollowupSheet(BuildContext context, Followup f) async {
   final done = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setSheet) => Padding(
-        padding: EdgeInsets.fromLTRB(
-            AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(l.tr('visitHowWent'), style: AppTextStyles.h3),
-              const SizedBox(height: 4),
-              Text(l.tr(followupPurposeKey(f.purpose)), style: AppTextStyles.bodyMedium),
-              const SizedBox(height: AppSpacing.m),
-              RadioGroup<String>(
-                groupValue: choice,
-                onChanged: (v) => setSheet(() => choice = v ?? choice),
-                child: Column(
-                  children: [
-                    for (final o in [VisitOutcome.done, notHome, VisitOutcome.refused, VisitOutcome.moved])
-                      RadioListTile<String>(
-                        value: o,
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(l.tr(o == notHome ? 'outcomeNotHome' : visitOutcomeKey(o))),
-                        subtitle: Text(
-                          l.tr(o == notHome ? 'outcomeNotHomeHint' : '${visitOutcomeKey(o)}Hint'),
-                          style: AppTextStyles.bodySmall,
+    builder: (ctx) => SheetControllers(
+      controllers: [notes],
+      child: StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(
+              AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(l.tr('visitHowWent'), style: AppTextStyles.h3),
+                const SizedBox(height: 4),
+                Text(l.tr(followupPurposeKey(f.purpose)), style: AppTextStyles.bodyMedium),
+                const SizedBox(height: AppSpacing.m),
+                RadioGroup<String>(
+                  groupValue: choice,
+                  onChanged: (v) => setSheet(() => choice = v ?? choice),
+                  child: Column(
+                    children: [
+                      for (final o in [VisitOutcome.done, notHome, VisitOutcome.refused, VisitOutcome.moved])
+                        RadioListTile<String>(
+                          value: o,
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(l.tr(o == notHome ? 'outcomeNotHome' : visitOutcomeKey(o))),
+                          subtitle: Text(
+                            l.tr(o == notHome ? 'outcomeNotHomeHint' : '${visitOutcomeKey(o)}Hint'),
+                            style: AppTextStyles.bodySmall,
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              if (choice == notHome) ...[
-                const SizedBox(height: AppSpacing.s),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final d = await pickVisitDate(ctx, initial: newDate);
-                    if (d != null) setSheet(() => newDate = d);
-                  },
-                  icon: const Icon(Icons.event_rounded),
-                  label: Text(l.tr('visitOn', {'date': _date.format(newDate)})),
+                if (choice == notHome) ...[
+                  const SizedBox(height: AppSpacing.s),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final d = await pickVisitDate(ctx, initial: newDate);
+                      if (d != null) setSheet(() => newDate = d);
+                    },
+                    icon: const Icon(Icons.event_rounded),
+                    label: Text(l.tr('visitOn', {'date': _date.format(newDate)})),
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.m),
+                TextField(
+                  controller: notes,
+                  maxLines: 3,
+                  decoration: InputDecoration(
+                    labelText: l.tr('visitOutcomeNotes'),
+                    hintText: l.tr('visitOutcomeHint'),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.l),
+                ElevatedButton.icon(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  icon: Icon(choice == notHome ? Icons.edit_calendar_rounded : Icons.check_rounded),
+                  label: Text(choice == notHome ? l.tr('reschedule') : l.tr('saveVisit')),
                 ),
               ],
-              const SizedBox(height: AppSpacing.m),
-              TextField(
-                controller: notes,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: l.tr('visitOutcomeNotes'),
-                  hintText: l.tr('visitOutcomeHint'),
-                ),
-              ),
-              const SizedBox(height: AppSpacing.l),
-              ElevatedButton.icon(
-                onPressed: () => Navigator.pop(ctx, true),
-                icon: Icon(choice == notHome ? Icons.edit_calendar_rounded : Icons.check_rounded),
-                label: Text(choice == notHome ? l.tr('reschedule') : l.tr('saveVisit')),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -205,7 +213,6 @@ Future<void> showCompleteFollowupSheet(BuildContext context, Followup f) async {
       if (context.mounted) _toast(context, l.tr('visitCompleted'));
     }
   }
-  notes.dispose();
 }
 
 Future<void> rescheduleFollowup(BuildContext context, Followup f) async {
@@ -222,6 +229,7 @@ Future<void> showCreateReferralSheet(BuildContext context, Child child, {String 
   final l = AppLocalizations.of(context);
   final care = context.read<CareProvider>();
   final preferred = context.read<ParentProvider>().draft?.preferredHospital;
+  // Disposed by SheetControllers once the sheet has closed.
   final hospital = TextEditingController(text: preferred ?? child.hospitalName ?? '');
   final reason = TextEditingController(text: l.tr('referralDefaultReason'));
   final notes = TextEditingController();
@@ -229,45 +237,48 @@ Future<void> showCreateReferralSheet(BuildContext context, Child child, {String 
   final ok = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
-    builder: (ctx) => Padding(
-      padding: EdgeInsets.fromLTRB(
-          AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(l.tr('createReferralTitle'), style: AppTextStyles.h3),
-            Text(child.name, style: AppTextStyles.bodyMedium),
-            const SizedBox(height: AppSpacing.l),
-            TextField(
-              controller: hospital,
-              textCapitalization: TextCapitalization.words,
-              decoration: InputDecoration(
-                labelText: l.tr('referralHospital'),
-                hintText: l.tr('referralHospitalHint'),
-                prefixIcon: const Icon(Icons.local_hospital_outlined),
+    builder: (ctx) => SheetControllers(
+      controllers: [hospital, reason, notes],
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+            AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(l.tr('createReferralTitle'), style: AppTextStyles.h3),
+              Text(child.name, style: AppTextStyles.bodyMedium),
+              const SizedBox(height: AppSpacing.l),
+              TextField(
+                controller: hospital,
+                textCapitalization: TextCapitalization.words,
+                decoration: InputDecoration(
+                  labelText: l.tr('referralHospital'),
+                  hintText: l.tr('referralHospitalHint'),
+                  prefixIcon: const Icon(Icons.local_hospital_outlined),
+                ),
               ),
-            ),
-            const SizedBox(height: AppSpacing.m),
-            TextField(
-              controller: reason,
-              maxLines: 2,
-              decoration: InputDecoration(labelText: l.tr('referralReason')),
-            ),
-            const SizedBox(height: AppSpacing.m),
-            TextField(
-              controller: notes,
-              maxLines: 2,
-              decoration: InputDecoration(labelText: l.tr('notesOptional')),
-            ),
-            const SizedBox(height: AppSpacing.l),
-            ElevatedButton.icon(
-              onPressed: () => Navigator.pop(ctx, true),
-              icon: const Icon(Icons.send_rounded),
-              label: Text(l.tr('createReferralAction')),
-            ),
-          ],
+              const SizedBox(height: AppSpacing.m),
+              TextField(
+                controller: reason,
+                maxLines: 2,
+                decoration: InputDecoration(labelText: l.tr('referralReason')),
+              ),
+              const SizedBox(height: AppSpacing.m),
+              TextField(
+                controller: notes,
+                maxLines: 2,
+                decoration: InputDecoration(labelText: l.tr('notesOptional')),
+              ),
+              const SizedBox(height: AppSpacing.l),
+              ElevatedButton.icon(
+                onPressed: () => Navigator.pop(ctx, true),
+                icon: const Icon(Icons.send_rounded),
+                label: Text(l.tr('createReferralAction')),
+              ),
+            ],
+          ),
         ),
       ),
     ),
@@ -282,9 +293,6 @@ Future<void> showCreateReferralSheet(BuildContext context, Child child, {String 
     );
     if (context.mounted) _toast(context, l.tr('referralCreated'));
   }
-  hospital.dispose();
-  reason.dispose();
-  notes.dispose();
 }
 
 /// Move a referral along its workflow (pending → … → resolved) and record
@@ -294,89 +302,93 @@ Future<void> showReferralUpdateSheet(BuildContext context, Referral r) async {
   final care = context.read<CareProvider>();
   var status = r.status;
   String? outcome = r.outcome;
+  // Disposed by SheetControllers once the sheet has closed.
   final hospital = TextEditingController(text: r.hospital);
   final notes = TextEditingController(text: r.notes ?? '');
 
   final ok = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setSheet) {
-        final showOutcome = status == 'tested' || status == 'resolved';
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-              AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(l.tr('updateReferralTitle'), style: AppTextStyles.h3),
-                const SizedBox(height: AppSpacing.m),
-                Text(l.tr('referralStatus'), style: AppTextStyles.subheading2),
-                const SizedBox(height: AppSpacing.s),
-                RadioGroup<String>(
-                  groupValue: status,
-                  onChanged: (v) => setSheet(() => status = v ?? status),
-                  child: Column(
-                    children: [
-                      for (final st in referralStatuses)
-                        RadioListTile<String>(
-                          value: st,
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(l.tr(referralStatusKey(st))),
-                          subtitle: Text(l.tr('${referralStatusKey(st)}Hint'), style: AppTextStyles.bodySmall),
-                        ),
-                    ],
-                  ),
-                ),
-                if (showOutcome) ...[
+    builder: (ctx) => SheetControllers(
+      controllers: [hospital, notes],
+      child: StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final showOutcome = status == 'tested' || status == 'resolved';
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+                AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(l.tr('updateReferralTitle'), style: AppTextStyles.h3),
+                  const SizedBox(height: AppSpacing.m),
+                  Text(l.tr('referralStatus'), style: AppTextStyles.subheading2),
                   const SizedBox(height: AppSpacing.s),
-                  Text(l.tr('diagnosticResult'), style: AppTextStyles.subheading2),
-                  const SizedBox(height: AppSpacing.s),
-                  Wrap(
-                    spacing: AppSpacing.s,
-                    runSpacing: AppSpacing.s,
-                    children: [
-                      for (final o in ReferralOutcome.values)
-                        ChoiceChip(
-                          label: Text(l.tr(referralOutcomeKey(o))),
-                          selected: outcome == o,
-                          onSelected: (sel) => setSheet(() => outcome = sel ? o : null),
-                        ),
-                    ],
+                  RadioGroup<String>(
+                    groupValue: status,
+                    onChanged: (v) => setSheet(() => status = v ?? status),
+                    child: Column(
+                      children: [
+                        for (final st in referralStatuses)
+                          RadioListTile<String>(
+                            value: st,
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(l.tr(referralStatusKey(st))),
+                            subtitle: Text(l.tr('${referralStatusKey(st)}Hint'), style: AppTextStyles.bodySmall),
+                          ),
+                      ],
+                    ),
                   ),
-                  if (outcome == ReferralOutcome.hearingLoss) ...[
+                  if (showOutcome) ...[
                     const SizedBox(height: AppSpacing.s),
-                    NoticeBanner(level: NoticeLevel.warning, message: l.tr('hearingLossNextSteps')),
+                    Text(l.tr('diagnosticResult'), style: AppTextStyles.subheading2),
+                    const SizedBox(height: AppSpacing.s),
+                    Wrap(
+                      spacing: AppSpacing.s,
+                      runSpacing: AppSpacing.s,
+                      children: [
+                        for (final o in ReferralOutcome.values)
+                          ChoiceChip(
+                            label: Text(l.tr(referralOutcomeKey(o))),
+                            selected: outcome == o,
+                            onSelected: (sel) => setSheet(() => outcome = sel ? o : null),
+                          ),
+                      ],
+                    ),
+                    if (outcome == ReferralOutcome.hearingLoss) ...[
+                      const SizedBox(height: AppSpacing.s),
+                      NoticeBanner(level: NoticeLevel.warning, message: l.tr('hearingLossNextSteps')),
+                    ],
                   ],
-                ],
-                const SizedBox(height: AppSpacing.m),
-                TextField(
-                  controller: hospital,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: InputDecoration(
-                    labelText: l.tr('referralHospital'),
-                    prefixIcon: const Icon(Icons.local_hospital_outlined),
+                  const SizedBox(height: AppSpacing.m),
+                  TextField(
+                    controller: hospital,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: InputDecoration(
+                      labelText: l.tr('referralHospital'),
+                      prefixIcon: const Icon(Icons.local_hospital_outlined),
+                    ),
                   ),
-                ),
-                const SizedBox(height: AppSpacing.m),
-                TextField(
-                  controller: notes,
-                  maxLines: 3,
-                  decoration: InputDecoration(labelText: l.tr('notesOptional')),
-                ),
-                const SizedBox(height: AppSpacing.l),
-                ElevatedButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: Text(l.tr('saveChanges')),
-                ),
-              ],
+                  const SizedBox(height: AppSpacing.m),
+                  TextField(
+                    controller: notes,
+                    maxLines: 3,
+                    decoration: InputDecoration(labelText: l.tr('notesOptional')),
+                  ),
+                  const SizedBox(height: AppSpacing.l),
+                  ElevatedButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: Text(l.tr('saveChanges')),
+                  ),
+                ],
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     ),
   );
   if (ok == true) {
@@ -390,8 +402,6 @@ Future<void> showReferralUpdateSheet(BuildContext context, Referral r) async {
     );
     if (context.mounted) _toast(context, l.tr('referralUpdated'));
   }
-  hospital.dispose();
-  notes.dispose();
 }
 
 /// Opens the SMS app with a visit reminder for the parent (the worker

@@ -130,6 +130,28 @@ class MediaUploadQueue {
     pendingCount.value = items.length;
   }
 
+  /// Forgets every pending upload and deletes its files (report PDFs and
+  /// session videos). Used when the account was deleted on the server:
+  /// nothing of it can be uploaded any more.
+  Future<void> clearAll() => _locked(() async {
+        for (final item in await pending()) {
+          for (final path in [item.pdfPath, item.videoPath]) {
+            if (path == null) continue;
+            try {
+              final file = File(path);
+              if (await file.exists()) await file.delete();
+            } catch (e) {
+              debugPrint('[UploadQueue] could not delete a queued file: $e');
+            }
+          }
+        }
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_prefsKey);
+        pendingCount.value = 0;
+        final folder = await _reportsDir();
+        if (await folder.exists()) await folder.delete(recursive: true);
+      });
+
   /// Adds a screening's media to the queue. PDF bytes are written to a file
   /// so they survive app restarts. Media already queued for the same
   /// screening is kept — queuing the report never drops a pending video.
@@ -209,27 +231,33 @@ class MediaUploadQueue {
           continue;
         }
         var next = item.copyWith(attempts: item.attempts + 1);
-
-        // 1. The small PDF report first.
-        if (item.pdfPath != null) {
-          final bytes = await File(item.pdfPath!).readAsBytes();
-          final r = await _service.uploadScreeningMedia(item.screeningId, pdfBytes: bytes);
-          if (r.pdfUrl != null) {
-            await _service.attachScreeningMedia(item.screeningId, pdfUrl: r.pdfUrl);
-            try {
-              await File(item.pdfPath!).delete();
-            } catch (_) {}
-            next = next.copyWith(clearPdf: true);
+        try {
+          // 1. The small PDF report first.
+          if (item.pdfPath != null) {
+            final bytes = await File(item.pdfPath!).readAsBytes();
+            final r = await _service.uploadScreeningMedia(item.screeningId, pdfBytes: bytes);
+            if (r.pdfUrl != null) {
+              await _service.attachScreeningMedia(item.screeningId, pdfUrl: r.pdfUrl);
+              try {
+                await File(item.pdfPath!).delete();
+              } catch (_) {}
+              next = next.copyWith(clearPdf: true);
+            }
           }
-        }
 
-        // 2. The session video.
-        if (item.videoPath != null) {
-          final r = await _service.uploadScreeningMedia(item.screeningId, videoPath: item.videoPath);
-          if (r.videoUrl != null) {
-            await _service.attachScreeningMedia(item.screeningId, videoUrl: r.videoUrl);
-            next = next.copyWith(clearVideo: true);
+          // 2. The session video.
+          if (item.videoPath != null) {
+            final r = await _service.uploadScreeningMedia(item.screeningId, videoPath: item.videoPath);
+            if (r.videoUrl != null) {
+              await _service.attachScreeningMedia(item.screeningId, videoUrl: r.videoUrl);
+              next = next.copyWith(clearVideo: true);
+            }
           }
+        } catch (e) {
+          // One screening's problem (e.g. its link could not be saved) must
+          // not hold up the screenings queued after it: keep what is left of
+          // it for the next try and go on.
+          debugPrint('[UploadQueue] ${item.screeningId} not finished: $e');
         }
         left[item.screeningId] = next.isEmpty ? null : next;
       }

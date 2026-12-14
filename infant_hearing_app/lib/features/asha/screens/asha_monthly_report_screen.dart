@@ -42,8 +42,11 @@ class _AshaMonthlyReportScreenState extends State<AshaMonthlyReportScreen> {
   Future<void> _export(MonthlyReport report) async {
     final l = AppLocalizations.of(context);
     final asha = context.read<AshaProvider>().asha;
-    final babies = context.read<BabyProvider>().babies;
-    final referrals = context.read<CareProvider>().referrals;
+    // All babies, also those since moved to another worker (for names).
+    final babies = context.read<BabyProvider>().allBabies;
+    // The referral register lists the worker's own referrals (as counted).
+    final uid = context.read<CareProvider>().uid;
+    final referrals = context.read<CareProvider>().referrals.where((r) => r.ashaId == uid).toList();
     final messenger = ScaffoldMessenger.of(context);
     if (asha == null) return;
     setState(() => _exporting = true);
@@ -68,7 +71,8 @@ class _AshaMonthlyReportScreenState extends State<AshaMonthlyReportScreen> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final babies = context.watch<BabyProvider>().babies;
+    // Her registrations count also for babies since moved to another worker.
+    final babies = context.watch<BabyProvider>().allBabies;
     final care = context.watch<CareProvider>();
     final report = MonthlyReport.compute(
       month: _month,
@@ -76,6 +80,8 @@ class _AshaMonthlyReportScreenState extends State<AshaMonthlyReportScreen> {
       screenings: care.myScreenings,
       referrals: care.referrals,
       followups: care.allFollowups,
+      workerUid: care.uid,
+      otherScreenings: care.watchedChildScreenings,
     );
     final pct = report.firstScreenings == 0
         ? '—'

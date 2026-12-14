@@ -62,12 +62,22 @@ class MonthlyReport {
     required this.referredChildIds,
   });
 
+  /// Figures for [month] from the worker's records.
+  ///
+  /// With [workerUid] only the worker's own work counts — babies they
+  /// registered, referrals they made, visits they own or closed — although
+  /// [children], [referrals] and [followups] also hold the babies assigned to
+  /// them. [screenings] are the worker's own screenings; [otherScreenings]
+  /// (e.g. a family's own questionnaire of an assigned baby) are only used to
+  /// tell whether a baby's first screening ever was the worker's.
   static MonthlyReport compute({
     required DateTime month,
     required List<Child> children,
     required List<Screening> screenings,
     required List<Referral> referrals,
     required List<Followup> followups,
+    String? workerUid,
+    List<Screening> otherScreenings = const [],
     DateTime? now,
   }) {
     final start = DateTime(month.year, month.month);
@@ -77,7 +87,12 @@ class MonthlyReport {
     final t = now ?? DateTime.now();
     final cutoff = t.isBefore(end) ? DateTime(t.year, t.month, t.day) : end;
 
-    final registeredKids = children.where((c) => inMonth(c.createdAt)).toList();
+    final worker = workerUid;
+    final ownReferrals = worker == null ? referrals : referrals.where((r) => r.ashaId == worker).toList();
+    final ownVisits = worker == null ? followups : followups.where((f) => f.isWorkOf(worker)).toList();
+
+    final registeredKids =
+        children.where((c) => (worker == null || c.createdBy == worker) && inMonth(c.createdAt)).toList();
     final villages = <String, int>{};
     for (final c in registeredKids) {
       final v = (c.village ?? '').trim();
@@ -103,27 +118,30 @@ class MonthlyReport {
       }
     }
 
-    // First-ever screening per child.
-    final firstDate = <String, DateTime>{};
-    for (final s in screenings) {
-      final d = firstDate[s.childId];
-      if (d == null || s.date.isBefore(d)) firstDate[s.childId] = s.date;
+    // First-ever screening per child, among every known screening of it;
+    // counted when it is one of the worker's own.
+    final first = <String, Screening>{};
+    for (final s in [...screenings, ...otherScreenings]) {
+      final cur = first[s.childId];
+      if (cur == null || s.date.isBefore(cur.date)) first[s.childId] = s;
     }
+    final ownIds = {for (final s in screenings) s.screeningId};
     final dobById = {for (final c in children) c.childId: c.dob};
     var firsts = 0, by1Month = 0;
-    firstDate.forEach((childId, date) {
-      if (!inMonth(date)) return;
+    first.forEach((childId, s) {
+      final date = s.date;
+      if (!ownIds.contains(s.screeningId) || !inMonth(date)) return;
       firsts++;
       final dob = dobById[childId];
       if (dob != null && !date.isAfter(DateTime(dob.year, dob.month + 1, dob.day))) by1Month++;
     });
 
-    final referralsMade = referrals.where((r) => inMonth(r.date)).toList();
-    final diagnosed = referrals.where((r) =>
+    final referralsMade = ownReferrals.where((r) => inMonth(r.date)).toList();
+    final diagnosed = ownReferrals.where((r) =>
         (r.outcome != null || r.status == 'tested' || r.status == 'resolved') &&
         inMonth(r.updatedAt ?? r.date));
 
-    final completed = followups.where((f) => f.completed && inMonth(f.completedAt)).toList();
+    final completed = ownVisits.where((f) => f.completed && inMonth(f.completedAt)).toList();
 
     return MonthlyReport(
       month: start,
@@ -144,7 +162,7 @@ class MonthlyReport {
       visitsNotPossible: completed
           .where((f) => f.outcome == VisitOutcome.refused || f.outcome == VisitOutcome.moved)
           .length,
-      visitsOverdue: followups.where((f) => !f.completed && f.visitDate.isBefore(cutoff)).length,
+      visitsOverdue: ownVisits.where((f) => !f.completed && f.visitDate.isBefore(cutoff)).length,
       villages: villages,
       referredChildIds: referralsMade.map((r) => r.childId).toList(),
     );

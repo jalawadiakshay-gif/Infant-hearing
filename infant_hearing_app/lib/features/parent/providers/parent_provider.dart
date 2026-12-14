@@ -68,6 +68,28 @@ class ParentProvider extends ChangeNotifier {
     }
   }
 
+  /// Asks the programme team to delete this account and the babies' records
+  /// ([request] true), or withdraws the request. Saved offline too (it syncs
+  /// later). Returns false if it could not be saved.
+  Future<bool> setDeletionRequest(bool request) async {
+    final user = draft;
+    if (user == null) return false;
+    final at = request ? DateTime.now() : null;
+    _errorMessage = null;
+    try {
+      await firestoreService.setDeletionRequest(user.uid, at);
+    } catch (e) {
+      _errorMessage = e.toString();
+      notifyListeners();
+      return false;
+    }
+    final updated = user.withDeletionRequest(at);
+    if (_parent != null) _parent = updated;
+    _draft = updated;
+    notifyListeners();
+    return true;
+  }
+
   Future<void> clearParent() async {
     _parent = null;
     _draft = null;

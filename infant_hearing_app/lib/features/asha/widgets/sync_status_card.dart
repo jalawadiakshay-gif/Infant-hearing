@@ -50,6 +50,7 @@ class _SyncStatusCardState extends State<SyncStatusCard> {
   }
 
   Future<void> _refresh() async {
+    if (!mounted) return; // also called after long waits in _syncNow
     final queue = context.read<MediaUploadQueue>();
     final fs = context.read<AppFirestoreService>();
     final online = await fs.isOnline();
@@ -77,6 +78,7 @@ class _SyncStatusCardState extends State<SyncStatusCard> {
       messenger.showSnackBar(SnackBar(content: Text(l.tr('syncOffline'))));
       return;
     }
+    if (!mounted) return;
     setState(() => _syncing = true);
     await queue.processPending();
     final ok = await fs.waitForSync();

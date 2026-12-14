@@ -25,6 +25,9 @@ class FakeUploader implements ScreeningMediaUploader {
   final calls = <String>[];
   bool failPdf = false;
 
+  /// Screenings whose link cannot be saved (attachScreeningMedia throws).
+  final attachFails = <String>{};
+
   @override
   Future<UploadResult> uploadScreeningMedia(String screeningId, {String? videoPath, Uint8List? pdfBytes}) async {
     if (pdfBytes != null) {
@@ -38,6 +41,7 @@ class FakeUploader implements ScreeningMediaUploader {
   @override
   Future<void> attachScreeningMedia(String screeningId, {String? videoUrl, String? pdfUrl}) async {
     calls.add('attach:$screeningId:${pdfUrl != null ? 'pdf' : 'video'}');
+    if (attachFails.contains(screeningId)) throw StateError('permission-denied');
   }
 }
 
@@ -269,6 +273,20 @@ void main() {
       await online.processPending();
       expect(uploader.calls, ['pdf:s1']);
       expect((await online.pending()).single.pdfPath, isNotNull);
+    });
+
+    test('a screening that fails does not hold up the ones queued after it', () async {
+      final q = queue();
+      await q.enqueue(screeningId: 's1', pdfBytes: Uint8List.fromList(utf8.encode('%PDF-1')));
+      await q.enqueue(screeningId: 's2', pdfBytes: Uint8List.fromList(utf8.encode('%PDF-2')));
+      uploader.attachFails.add('s1');
+      await q.processPending();
+      expect(uploader.calls, ['pdf:s1', 'attach:s1:pdf', 'pdf:s2', 'attach:s2:pdf']);
+      // s2 is done; s1 keeps its report for the next try.
+      final left = await q.pending();
+      expect(left.map((e) => e.screeningId), ['s1']);
+      expect(left.single.pdfPath, isNotNull);
+      expect(left.single.attempts, 1);
     });
   });
 

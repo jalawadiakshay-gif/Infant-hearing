@@ -50,6 +50,31 @@ class AppProvider extends ChangeNotifier {
   }) {
     authProvider.onSignedIn = initializeApp;
     authProvider.addListener(_onAuthChanged);
+    babyProvider.addListener(_watchSharedChildren);
+  }
+
+  /// Babies whose visits and referrals may also be added by someone else are
+  /// watched one by one: all of a parent's babies (an ASHA worker may be
+  /// assigned to them), and the babies the programme assigned to an ASHA
+  /// worker that someone else registered (the family, or another worker).
+  /// A baby an ASHA worker registered but the programme gave to another
+  /// worker is not in her list at all (BabyProvider.babies), so that
+  /// worker's visits never become her reminders.
+  void _watchSharedChildren() {
+    final uid = _sessionUid;
+    if (uid == null || careProvider.uid != uid) {
+      careProvider.watchChildren(const {});
+      return;
+    }
+    final asha = isAsha;
+    careProvider.watchChildren(
+      {
+        for (final c in babyProvider.babies)
+          if (!asha || c.isAssignedTo(uid)) c.childId,
+      },
+      // The ASHA monthly report needs them (first screening of a baby).
+      withScreenings: asha,
+    );
   }
 
   /// Signing in (also offline), signing out, or the account being removed
@@ -114,7 +139,11 @@ class AppProvider extends ChangeNotifier {
       }
 
       careProvider.listenForUser(user.uid);
-      await babyProvider.listenForUser(user.uid);
+      await babyProvider.listenForUser(user.uid, includeAssigned: ashaProfile != null);
+      // Signed out (or the account was removed) while the babies loaded:
+      // nothing more for this user (initializeApp starts again).
+      if (authProvider.uid != user.uid) return;
+      _watchSharedChildren();
       final ready = onSessionReady;
       if (ready != null) unawaited(ready(user.uid));
     } catch (e) {
@@ -134,6 +163,16 @@ class AppProvider extends ChangeNotifier {
     unawaited(babyProvider.stop());
   }
 
+  /// Stops the session and cancels every reminder, without touching the
+  /// sign-in (used when the account was deleted on the server: AuthProvider
+  /// has signed it out already, see LocalDataWipe).
+  Future<void> endSession() async {
+    _clearSession();
+    await NotificationService.instance.cancelAll();
+    _isInitialized = true;
+    notifyListeners();
+  }
+
   /// Signs out of every role and clears the session. The account stays on
   /// the phone, so the same person can sign in again without internet.
   Future<void> signOut() async {
@@ -142,6 +181,13 @@ class AppProvider extends ChangeNotifier {
     await authProvider.logout();
     _isInitialized = true;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    authProvider.removeListener(_onAuthChanged);
+    babyProvider.removeListener(_watchSharedChildren);
+    super.dispose();
   }
 
   /// Full sign-out: also removes the account from this phone. False when it

@@ -3,11 +3,14 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import 'package:infant_hearing_app/core/app_info.dart';
+import 'package:infant_hearing_app/core/update/update_widgets.dart';
 import 'package:infant_hearing_app/core/clinical/result_level.dart';
 import 'package:infant_hearing_app/core/constants/route_constants.dart';
 import 'package:infant_hearing_app/core/localization/app_localizations.dart';
 import 'package:infant_hearing_app/core/providers/app_provider.dart';
 import 'package:infant_hearing_app/core/providers/language_provider.dart';
+import 'package:infant_hearing_app/features/profile/widgets/account_deletion_card.dart';
 import 'package:infant_hearing_app/features/profile/widgets/notification_settings.dart';
 import 'package:infant_hearing_app/core/theme/app_colors.dart';
 import 'package:infant_hearing_app/core/theme/app_spacing.dart';
@@ -22,6 +25,7 @@ import 'package:infant_hearing_app/features/parent/providers/parent_provider.dar
 import 'package:infant_hearing_app/features/records/screening_launcher.dart';
 import 'package:infant_hearing_app/shared/widgets/clinical_widgets.dart';
 import 'package:infant_hearing_app/shared/widgets/language_switcher.dart';
+import 'package:infant_hearing_app/shared/widgets/sheet_controllers.dart';
 
 /// Account, children, preferences, privacy and sign-out.
 class ProfileScreen extends StatefulWidget {
@@ -139,6 +143,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     l.tr('privacy1'),
                     l.tr('privacy2'),
                     l.tr('privacy3'),
+                    l.tr('privacyCrashReports'),
                     l.tr('privacy4'),
                   ]),
                 ),
@@ -170,6 +175,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
             ),
           ),
+          // Parents created their account in the app, so they can ask for it
+          // and their babies' records to be deleted (Play Store rule, DPDP
+          // Act). ASHA accounts belong to the programme and are managed in
+          // the admin dashboard.
+          if (asha == null && parent != null) ...[
+            const SizedBox(height: AppSpacing.xl),
+            SectionHeader(title: l.tr('yourData')),
+            AccountDeletionCard(
+              requestedAt: parent.deletionRequestedAt,
+              onRequest: _confirmDeletionRequest,
+              onCancel: () => _saveDeletionRequest(false),
+            ),
+          ],
           const SizedBox(height: AppSpacing.xl),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
@@ -186,7 +204,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: Text(l.tr('authRemoveAccount'), style: const TextStyle(color: AppColors.textSecondary)),
           ),
           const SizedBox(height: AppSpacing.l),
-          Center(child: Text('Baalshravya · v1.0.1', style: AppTextStyles.bodySmall)),
+          Center(
+            child: FutureBuilder<String>(
+              future: AppInfo.versionLabel(),
+              builder: (context, snap) => Text(
+                (snap.data ?? '').isEmpty ? 'Baalshravya' : 'Baalshravya · v${snap.data}',
+                style: AppTextStyles.bodySmall,
+              ),
+            ),
+          ),
+          const Center(child: UpdateLink()),
         ],
       ),
     );
@@ -207,6 +234,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _changePin() async {
     final l = AppLocalizations.of(context);
+    // Disposed by SheetControllers once the sheet has closed.
     final current = TextEditingController();
     final next = TextEditingController();
     final confirm = TextEditingController();
@@ -220,84 +248,87 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final changed = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
-          child: Form(
-            key: formKey,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(l.tr('changePin'), style: AppTextStyles.h3),
-                  const SizedBox(height: AppSpacing.l),
-                  TextFormField(
-                    controller: current,
-                    obscureText: true,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: pinFormatters,
-                    decoration: deco(l.tr('currentPin')),
-                    validator: (v) => (v ?? '').length != 6 ? l.tr('pinRequired') : null,
-                  ),
-                  const SizedBox(height: AppSpacing.m),
-                  TextFormField(
-                    controller: next,
-                    obscureText: true,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: pinFormatters,
-                    decoration: deco(l.tr('newPin')),
-                    validator: (v) {
-                      if ((v ?? '').length != 6) return l.tr('pinRequired');
-                      if (v == current.text) return l.tr('pinSameAsOld');
-                      if (RegExp(r'^(\d)\1{5}$').hasMatch(v!) || '0123456789'.contains(v) || '9876543210'.contains(v)) {
-                        return l.tr('pinTooSimple');
-                      }
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: AppSpacing.m),
-                  TextFormField(
-                    controller: confirm,
-                    obscureText: true,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: pinFormatters,
-                    decoration: deco(l.tr('confirmPin')),
-                    validator: (v) => v != next.text ? l.tr('pinMismatch') : null,
-                  ),
-                  if (error != null) ...[
+      builder: (ctx) => SheetControllers(
+        controllers: [current, next, confirm],
+        child: StatefulBuilder(
+          builder: (ctx, setSheet) => Padding(
+            padding: EdgeInsets.fromLTRB(AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
+            child: Form(
+              key: formKey,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(l.tr('changePin'), style: AppTextStyles.h3),
+                    const SizedBox(height: AppSpacing.l),
+                    TextFormField(
+                      controller: current,
+                      obscureText: true,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: pinFormatters,
+                      decoration: deco(l.tr('currentPin')),
+                      validator: (v) => (v ?? '').length != 6 ? l.tr('pinRequired') : null,
+                    ),
                     const SizedBox(height: AppSpacing.m),
-                    NoticeBanner(level: NoticeLevel.error, message: l.tr(error!)),
-                  ],
-                  const SizedBox(height: AppSpacing.l),
-                  ElevatedButton(
-                    onPressed: busy
-                        ? null
-                        : () async {
-                            if (!formKey.currentState!.validate()) return;
-                            setSheet(() {
-                              busy = true;
-                              error = null;
-                            });
-                            final err = await context.read<AshaProvider>().changePin(
-                                  currentPin: current.text,
-                                  newPin: next.text,
-                                );
-                            if (!ctx.mounted) return;
-                            if (err == null) {
-                              Navigator.pop(ctx, true);
-                            } else {
+                    TextFormField(
+                      controller: next,
+                      obscureText: true,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: pinFormatters,
+                      decoration: deco(l.tr('newPin')),
+                      validator: (v) {
+                        if ((v ?? '').length != 6) return l.tr('pinRequired');
+                        if (v == current.text) return l.tr('pinSameAsOld');
+                        if (RegExp(r'^(\d)\1{5}$').hasMatch(v!) || '0123456789'.contains(v) || '9876543210'.contains(v)) {
+                          return l.tr('pinTooSimple');
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: AppSpacing.m),
+                    TextFormField(
+                      controller: confirm,
+                      obscureText: true,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: pinFormatters,
+                      decoration: deco(l.tr('confirmPin')),
+                      validator: (v) => v != next.text ? l.tr('pinMismatch') : null,
+                    ),
+                    if (error != null) ...[
+                      const SizedBox(height: AppSpacing.m),
+                      NoticeBanner(level: NoticeLevel.error, message: l.tr(error!)),
+                    ],
+                    const SizedBox(height: AppSpacing.l),
+                    ElevatedButton(
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              if (!formKey.currentState!.validate()) return;
                               setSheet(() {
-                                busy = false;
-                                error = err;
+                                busy = true;
+                                error = null;
                               });
-                            }
-                          },
-                    child: busy
-                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
-                        : Text(l.tr('changePin')),
-                  ),
-                ],
+                              final err = await context.read<AshaProvider>().changePin(
+                                    currentPin: current.text,
+                                    newPin: next.text,
+                                  );
+                              if (!ctx.mounted) return;
+                              if (err == null) {
+                                Navigator.pop(ctx, true);
+                              } else {
+                                setSheet(() {
+                                  busy = false;
+                                  error = err;
+                                });
+                              }
+                            },
+                      child: busy
+                          ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+                          : Text(l.tr('changePin')),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -306,9 +337,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
     if (changed == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.tr('pinChanged'))));
-    }
-    for (final c in [current, next, confirm]) {
-      c.dispose();
     }
   }
 
@@ -374,6 +402,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  /// Parents: ask the programme team to delete the account and records.
+  Future<void> _confirmDeletionRequest() async {
+    final l = AppLocalizations.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.tr('deleteAccountQ')),
+        content: SingleChildScrollView(child: Text(l.tr('deleteAccountBody'))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.cancel)),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l.tr('deleteAccountConfirm')),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await _saveDeletionRequest(true);
+  }
+
+  Future<void> _saveDeletionRequest(bool request) async {
+    final l = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final saved = await context.read<ParentProvider>().setDeletionRequest(request);
+    if (!mounted) return;
+    messenger.showSnackBar(SnackBar(
+      content: Text(l.tr(!saved ? 'saveFailed' : (request ? 'deleteRequestSent' : 'deleteRequestCancelled'))),
+      backgroundColor: saved ? null : AppColors.error,
+    ));
+  }
+
   /// Full sign-out for a shared phone: signing in again needs internet.
   Future<void> _confirmRemoveAccount() async {
     final l = AppLocalizations.of(context);
@@ -401,6 +461,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _editProfile(AppUser user, bool isAsha) async {
     final l = AppLocalizations.of(context);
+    // Disposed by SheetControllers once the sheet has closed.
     final name = TextEditingController(text: user.name);
     final phone = TextEditingController(text: user.phone.replaceFirst('+91', ''));
     final email = TextEditingController(text: user.email ?? '');
@@ -411,64 +472,67 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final save = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
-        child: Form(
-          key: formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(l.tr('editProfileTitle'), style: AppTextStyles.h3),
-                const SizedBox(height: AppSpacing.l),
-                TextFormField(
-                  controller: name,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: InputDecoration(labelText: l.tr('fullName'), prefixIcon: const Icon(Icons.person_outline)),
-                  validator: (v) => (v ?? '').trim().isEmpty ? l.tr('fieldRequiredShort') : null,
-                ),
-                const SizedBox(height: AppSpacing.m),
-                TextFormField(
-                  controller: phone,
-                  keyboardType: TextInputType.phone,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
-                  decoration: InputDecoration(
-                    labelText: l.tr('mobileNumber'),
-                    prefixText: '+91 ',
-                    prefixIcon: const Icon(Icons.phone_outlined),
+      builder: (ctx) => SheetControllers(
+        controllers: [name, phone, email, emergency, hospital],
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(AppSpacing.l, 0, AppSpacing.l, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.l),
+          child: Form(
+            key: formKey,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(l.tr('editProfileTitle'), style: AppTextStyles.h3),
+                  const SizedBox(height: AppSpacing.l),
+                  TextFormField(
+                    controller: name,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: InputDecoration(labelText: l.tr('fullName'), prefixIcon: const Icon(Icons.person_outline)),
+                    validator: (v) => (v ?? '').trim().isEmpty ? l.tr('fieldRequiredShort') : null,
                   ),
-                  validator: (v) => RegExp(r'^[6-9]\d{9}$').hasMatch((v ?? '').trim()) ? null : l.tr('invalidPhone10'),
-                ),
-                const SizedBox(height: AppSpacing.m),
-                TextFormField(
-                  controller: email,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: InputDecoration(labelText: l.tr('emailOptionalLabel'), prefixIcon: const Icon(Icons.email_outlined)),
-                ),
-                if (!isAsha) ...[
                   const SizedBox(height: AppSpacing.m),
                   TextFormField(
-                    controller: emergency,
+                    controller: phone,
                     keyboardType: TextInputType.phone,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
-                    decoration: InputDecoration(labelText: l.emergencyContact, prefixIcon: const Icon(Icons.contact_phone_outlined)),
+                    decoration: InputDecoration(
+                      labelText: l.tr('mobileNumber'),
+                      prefixText: '+91 ',
+                      prefixIcon: const Icon(Icons.phone_outlined),
+                    ),
+                    validator: (v) => RegExp(r'^[6-9]\d{9}$').hasMatch((v ?? '').trim()) ? null : l.tr('invalidPhone10'),
                   ),
                   const SizedBox(height: AppSpacing.m),
                   TextFormField(
-                    controller: hospital,
-                    textCapitalization: TextCapitalization.words,
-                    decoration: InputDecoration(labelText: l.preferredHospital, prefixIcon: const Icon(Icons.local_hospital_outlined)),
+                    controller: email,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: InputDecoration(labelText: l.tr('emailOptionalLabel'), prefixIcon: const Icon(Icons.email_outlined)),
+                  ),
+                  if (!isAsha) ...[
+                    const SizedBox(height: AppSpacing.m),
+                    TextFormField(
+                      controller: emergency,
+                      keyboardType: TextInputType.phone,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
+                      decoration: InputDecoration(labelText: l.emergencyContact, prefixIcon: const Icon(Icons.contact_phone_outlined)),
+                    ),
+                    const SizedBox(height: AppSpacing.m),
+                    TextFormField(
+                      controller: hospital,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: InputDecoration(labelText: l.preferredHospital, prefixIcon: const Icon(Icons.local_hospital_outlined)),
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.l),
+                  ElevatedButton(
+                    onPressed: () {
+                      if (formKey.currentState!.validate()) Navigator.pop(ctx, true);
+                    },
+                    child: Text(l.tr('saveChanges')),
                   ),
                 ],
-                const SizedBox(height: AppSpacing.l),
-                ElevatedButton(
-                  onPressed: () {
-                    if (formKey.currentState!.validate()) Navigator.pop(ctx, true);
-                  },
-                  child: Text(l.tr('saveChanges')),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -492,9 +556,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.tr('profileSaved'))));
       }
-    }
-    for (final c in [name, phone, email, emergency, hospital]) {
-      c.dispose();
     }
   }
 }

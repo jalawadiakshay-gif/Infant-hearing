@@ -59,6 +59,7 @@ class AshaVillageScreen extends StatelessWidget {
                 child: infants[i],
                 nextVisit: nextVisit[infants[i].childId],
                 showParent: true,
+                assignedToMe: care.uid != null && infants[i].isAssignedTo(care.uid!),
                 onTap: () => ScreeningLauncher.detail(context, infants[i]),
               ),
             ),

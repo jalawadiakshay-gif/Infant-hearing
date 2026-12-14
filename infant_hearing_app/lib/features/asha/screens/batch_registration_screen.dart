@@ -59,6 +59,14 @@ class _BatchRegistrationScreenState extends State<BatchRegistrationScreen> {
     super.dispose();
   }
 
+  /// Its fields leave the screen in the next frame: dispose the
+  /// controllers after that frame, not while they are still shown.
+  void _removeInfant(_InfantDraft d) {
+    if (!_infants.contains(d)) return; // a second tap before the rebuild
+    setState(() => _infants.remove(d));
+    WidgetsBinding.instance.addPostFrameCallback((_) => d.dispose());
+  }
+
   Future<void> _pickDob(_InfantDraft d) async {
     final now = DateTime.now();
     final picked = await showDatePicker(
@@ -67,7 +75,7 @@ class _BatchRegistrationScreenState extends State<BatchRegistrationScreen> {
       firstDate: DateTime(now.year - 3),
       lastDate: now,
     );
-    if (picked != null) setState(() => d.dob = picked);
+    if (picked != null && mounted) setState(() => d.dob = picked);
   }
 
   Future<void> _submit() async {
@@ -169,6 +177,7 @@ class _BatchRegistrationScreenState extends State<BatchRegistrationScreen> {
   Widget _infantCard(AppLocalizations l, int i) {
     final d = _infants[i];
     return ClinicalCard(
+      key: ObjectKey(d),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -180,7 +189,7 @@ class _BatchRegistrationScreenState extends State<BatchRegistrationScreen> {
                 IconButton(
                   tooltip: l.tr('remove'),
                   icon: const Icon(Icons.delete_outline_rounded, color: AppColors.error),
-                  onPressed: () => setState(() => _infants.removeAt(i).dispose()),
+                  onPressed: () => _removeInfant(d),
                 ),
             ],
           ),

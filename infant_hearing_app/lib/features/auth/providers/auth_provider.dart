@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import '../../../core/account/account_status.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../data/models/v2/app_user.dart';
 import '../../../data/services/v2/app_firestore_service.dart';
@@ -26,7 +27,12 @@ enum AccountSetupProblem { emailInUse, invalidEmail, weakPassword }
 ///   record made in between.
 /// * A new account on this phone, or a different person, still needs
 ///   internet once (Firebase can only check new credentials online).
-class AuthProvider extends ChangeNotifier {
+/// * With internet, the saved account is checked with the server (at
+///   launch, when the app comes back to the front, when the internet
+///   returns, after signing in again on the phone). Deleted on the server →
+///   signed out and its data removed from the phone ([onAccountDeleted]);
+///   turned off or password changed elsewhere → signed out, data kept.
+class AuthProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// The project's Google "Web client ID" (Firebase console → Authentication →
   /// Sign-in method → Google; the client_type 3 entry of
   /// android/app/google-services.json). Android needs it to get the ID token
@@ -74,6 +80,21 @@ class AuthProvider extends ChangeNotifier {
   /// reads the OTP SMS automatically. Set by AppProvider so the session
   /// (profile, children, follow-ups) is loaded in that case too.
   Future<void> Function()? onSignedIn;
+
+  /// Removes what a deleted account left on the phone (records, files,
+  /// reminders). Called after it was signed out and forgotten. Set in
+  /// main.dart (LocalDataWipe).
+  Future<void> Function()? onAccountDeleted;
+
+  /// Last time the server confirmed the saved account (see [checkAccount]).
+  DateTime? _lastAccountCheck;
+  Future<void>? _accountCheck;
+
+  /// Counts completed sign-ins: an account check that started before one
+  /// must not act on the new session (see [_checkAccount]).
+  int _signIns = 0;
+  bool _wiping = false;
+  bool _observing = false;
 
   AuthStatus get status => _status;
   String? get errorMessage => _errorMessage;
@@ -173,7 +194,19 @@ class AuthProvider extends ChangeNotifier {
   void start() {
     _authSub ??= _auth.authStateChanges().listen((_) => notifyListeners());
     _connSub ??= Connectivity().onConnectivityChanged.listen(_onConnectivity, onError: (_) {});
-    unawaited(_checkOnline().then((_) => ensureDeviceSession()));
+    if (!_observing) {
+      WidgetsBinding.instance.addObserver(this);
+      _observing = true;
+    }
+    unawaited(_checkOnline().then((_) async {
+      await checkAccount(force: true);
+      await ensureDeviceSession();
+    }));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(checkAccount());
   }
 
   void _onConnectivity(List<ConnectivityResult> results) {
@@ -182,6 +215,7 @@ class AuthProvider extends ChangeNotifier {
     _online = online;
     notifyListeners();
     if (online) {
+      unawaited(checkAccount());
       unawaited(ensureDeviceSession());
       unawaited(_finishSetupIfPossible());
     }
@@ -246,6 +280,7 @@ class AuthProvider extends ChangeNotifier {
   }) async {
     final u = _auth.currentUser;
     if (u == null) return;
+    _signIns++;
     await _accounts.remember(
       uid: u.uid,
       role: role ?? _currentUserProfile?.role ?? 'parent',
@@ -308,23 +343,102 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> _afterUnlock() async {
     if (!await _checkOnline()) return;
-    await _validateSession();
+    await checkAccount(force: true);
     await _finishSetupIfPossible();
   }
 
-  /// With internet, makes sure the account still exists and its password or
-  /// PIN was not changed elsewhere (then Firebase refuses the session).
-  Future<void> _validateSession() async {
+  // ── Is the saved account still there? ─────────────────────────────────────
+
+  /// With internet, asks the server about the account saved on this phone
+  /// (also when it is signed out on the phone). At most every
+  /// [accountCheckInterval] unless [force].
+  ///
+  /// * Deleted (on the admin dashboard, at the person's request): signed
+  ///   out, forgotten, and its data removed from the phone.
+  /// * Turned off, or the password / PIN changed elsewhere: signed out; the
+  ///   records stay and upload after the next sign-in.
+  Future<void> checkAccount({bool force = false}) {
+    final running = _accountCheck;
+    if (running != null) return running;
+    if (!force && !accountCheckDue(lastCheck: _lastAccountCheck, now: DateTime.now())) return Future.value();
+    return _accountCheck = _checkAccount().whenComplete(() => _accountCheck = null);
+  }
+
+  Future<void> _checkAccount() async {
+    final account = _accounts.account;
+    if (account == null || _signingIn || _wiping) return;
+    final signIns = _signIns;
+    if (!await _checkOnline()) return;
     final u = _auth.currentUser;
-    if (u == null) return;
+    final ServerAccountState state;
+    if (u != null && u.uid == account.uid) {
+      state = await _refreshSession(u);
+    } else {
+      // Firebase already ended the session by itself (it does once the
+      // account is deleted, turned off or its password changed): only the
+      // dashboard's deletion record tells a deletion apart.
+      final deleted = await _deletionRecorded(account.uid);
+      state = switch (deleted) {
+        true => ServerAccountState.deleted,
+        false => ServerAccountState.ended,
+        null => ServerAccountState.unknown,
+      };
+    }
+    // A sign-in started or finished meanwhile (also the same person signing in
+    // again after the session ended), or the account changed: the answer is
+    // about a session that is no longer the current one.
+    if (_signingIn || _wiping || _signIns != signIns || _accounts.account?.uid != account.uid) return;
+    switch (state) {
+      case ServerAccountState.active:
+        _lastAccountCheck = DateTime.now();
+      case ServerAccountState.deleted:
+        await _accountDeleted();
+      case ServerAccountState.ended:
+        await _endSession('authSessionEnded');
+        unawaited(ensureDeviceSession());
+      case ServerAccountState.unknown:
+        break; // e.g. network trouble: ask again next time
+    }
+  }
+
+  /// A fresh session token proves the account exists, is on and its
+  /// password was not changed elsewhere.
+  Future<ServerAccountState> _refreshSession(User u) async {
     try {
       await u.getIdToken(true);
+      return ServerAccountState.active;
     } on FirebaseAuthException catch (e) {
-      const ended = {'user-token-expired', 'user-disabled', 'user-not-found', 'invalid-user-token'};
-      if (ended.contains(e.code)) await _endSession('authSessionEnded');
+      return serverAccountStateFor(e.code);
     } catch (_) {
-      // Network trouble: check again next time.
+      return ServerAccountState.unknown;
     }
+  }
+
+  /// Null when the server could not be asked.
+  Future<bool?> _deletionRecorded(String uid) async {
+    try {
+      return await firestoreService.isAccountDeleted(uid);
+    } catch (e) {
+      debugPrint('[Auth] account check later: $e');
+      return null;
+    }
+  }
+
+  /// Deleted on the server: sign out, forget the account, and remove what it
+  /// left on the phone. Its unsent changes could never be uploaded any more.
+  Future<void> _accountDeleted() async {
+    if (_wiping) return;
+    _wiping = true;
+    try {
+      await _endSession('accountDeletedNotice');
+      final wipe = onAccountDeleted;
+      if (wipe != null) await wipe();
+    } catch (e) {
+      debugPrint('[Auth] removing the deleted account\'s data failed: $e');
+    } finally {
+      _wiping = false;
+    }
+    unawaited(ensureDeviceSession());
   }
 
   Future<void> _endSession(String noticeKey) async {
@@ -335,7 +449,10 @@ class AuthProvider extends ChangeNotifier {
       await _googleSignIn.signOut();
     } catch (_) {}
     await _accounts.forget();
+    _phoneNumber = null;
+    _verificationId = null;
     _pendingSecret = null;
+    _setupProblem = null;
     _currentUserProfile = null;
     _noticeKey = noticeKey;
     _setStatus(AuthStatus.idle);
@@ -441,17 +558,6 @@ class AuthProvider extends ChangeNotifier {
   }
 
   // ── Profile ───────────────────────────────────────────────────────────────
-
-  Future<void> initializeAuth() async {
-    if (isAuthenticated) {
-      await fetchUserProfile();
-    }
-  }
-
-  Future<void> fetchUserProfile() async {
-    _currentUserProfile = await firestoreService.getCurrentUser();
-    notifyListeners();
-  }
 
   /// Set by the session bootstrap (AppProvider) once the profile is loaded.
   void setProfile(AppUser? profile) {
@@ -687,6 +793,7 @@ class AuthProvider extends ChangeNotifier {
       return false;
     }
     await _saveNewParent(u.uid, fullName, phone, email);
+    _signIns++;
     await _accounts.remember(
       uid: u.uid,
       role: 'parent',
@@ -930,6 +1037,7 @@ class AuthProvider extends ChangeNotifier {
   void dispose() {
     _authSub?.cancel();
     _connSub?.cancel();
+    if (_observing) WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 

@@ -97,7 +97,7 @@ class _BabyProfileScreenState extends State<BabyProfileScreen> {
       lastDate: now,
       helpText: AppLocalizations.of(context).tr('dobPickerHelp'),
     );
-    if (picked != null) setState(() => _dob = picked);
+    if (picked != null && mounted) setState(() => _dob = picked);
   }
 
   Future<void> _save() async {

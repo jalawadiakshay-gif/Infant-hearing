@@ -4,7 +4,6 @@ import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
-import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import '../domain/boa_models.dart';
 import '../presentation/state/boa_state.dart' show CvFrameQuality;
 
@@ -71,17 +70,19 @@ class _FeatureBaseline {
 ///     → Face bounding box, Euler angles, eye probability
 ///     → Used for: head turn, eye change, presence validation
 ///
-///   Pipeline B: Google MLKit PoseDetector (MediaPipe Pose)
-///     → 33-point body skeleton with world coordinates
-///     → Used for: body movement, Moro reflex, freezing, alerting
+///   Pipeline B (body pose) is not included: the pose model was never
+///   switched on and added about 30 MB to every APK. The body-movement,
+///   Moro and freezing scores therefore see zero pose input, exactly as
+///   before; whole-body movement comes from pixel differencing below and
+///   from the separate motion engine (boa_motion_engine.dart).
 ///
 /// KEY IMPROVEMENTS (v2):
 ///
 /// 1. MUCH LOWER THRESHOLDS: Tuned for real-world infant detection where faces
 ///    are small, movements are subtle, and lighting varies.
 ///
-/// 2. SERIAL PIPELINE EXECUTION: Face + Pose run sequentially, not in parallel,
-///    preventing memory pressure crashes on mid-range Android devices.
+/// 2. ONE DETECTOR PER FRAME: only face detection runs on each frame, which
+///    keeps memory use low on mid-range Android devices.
 ///
 /// 3. ADAPTIVE BASELINES: Baseline recalibrates with running averages, not just
 ///    one-shot. Variance tracking enables per-infant adaptive thresholds.
@@ -109,10 +110,6 @@ class BoaCvService {
     ),
   );
 
-  // ── Pipeline B: Pose Detection ─────────────────────────────────────────────
-  PoseDetector? _poseDetector;
-  bool _poseEnabled = true;
-
   // ── Age-adaptive scoring ───────────────────────────────────────────────────
   BoaInfantAgeGroup _ageGroup = BoaInfantAgeGroup.earlyInfant;
 
@@ -132,7 +129,6 @@ class BoaCvService {
   // ── Pose-specific buffers ──────────────────────────────────────────────────
   final List<double> _armExtensionBuffer = [];
   final List<double> _bodyMotionBuffer = [];
-  final List<Map<PoseLandmarkType, PoseLandmark>> _poseHistory = [];
 
   // ── Pixel-differencing motion (whole-frame, camera-agnostic) ───────────────
   Uint8List? _prevFrameBytes;
@@ -204,24 +200,6 @@ class BoaCvService {
     debugPrint('[BoaCV] Age group set to: ${_ageGroup.label}');
   }
 
-  /// Initialize pose detector. Call after camera is ready.
-  /// Automatically disables on low-memory devices.
-  Future<void> initializePoseDetector() async {
-    try {
-      _poseDetector = PoseDetector(
-        options: PoseDetectorOptions(
-          mode: PoseDetectionMode.stream,
-          model: PoseDetectionModel.base,
-        ),
-      );
-      _poseEnabled = true;
-      debugPrint('[BoaCV] Pose detector initialized (dual-pipeline mode).');
-    } catch (e) {
-      debugPrint('[BoaCV] Pose detector init failed: $e — falling back to face-only mode.');
-      _poseEnabled = false;
-    }
-  }
-
   /// Call this when a stimulus begins playing.
   void onStimulusStart() {
     _stimulusStartTime = DateTime.now();
@@ -269,7 +247,6 @@ class BoaCvService {
     _headXBuffer.clear();
     _armExtensionBuffer.clear();
     _bodyMotionBuffer.clear();
-    _poseHistory.clear();
     _smoothedEyeBuffer.clear();
     _pixelDiffBuffer.clear();
     _rawEyeBuffer.clear();
@@ -329,26 +306,11 @@ class BoaCvService {
     final inputImage = _prepareInputImage(image, rotation);
     if (inputImage == null) return CvAnalysisResult.empty();
 
-    // ── 2. Run pipelines SEQUENTIALLY (prevents OOM on mid-range devices) ─
+    // ── 2. Face detection ─────────────────────────────────────────────────
     late List<Face> faces;
-    List<Pose> poses = [];
 
     try {
-      // Pipeline A: Face detection (always runs)
       faces = await _faceDetector.processImage(inputImage);
-
-      // Pipeline B: Pose detection — runs INDEPENDENTLY of face detection.
-      // KEY FIX: Was gated behind faces.isNotEmpty, which meant whole-body
-      // movement was invisible whenever the face wasn't found. Now runs always.
-      if (_poseEnabled && _poseDetector != null) {
-        try {
-          poses = await _poseDetector!.processImage(inputImage);
-        } catch (e) {
-          // KEY FIX: Don't permanently disable on a single error — transient
-          // errors should retry next frame.
-          debugPrint('[BoaCV] Pose detection error (non-fatal, will retry): $e');
-        }
-      }
     } catch (e) {
       debugPrint('[BoaCV] Detection error: $e');
       return CvAnalysisResult.empty();
@@ -433,27 +395,13 @@ class BoaCvService {
     _frameQuality = _computeFrameQuality(presenceConf);
     debugPrint('[BoaCV] Frame quality: $_frameQuality (presence=$presenceConf, brightness=$_lastBrightness)');
 
-    // ── 6. Feature extraction (Pipeline B: Pose) ──────────────────────────
-    double armExtension = 0.0;
-    double bodyMotion = 0.0;
-    double poseConf = 0.0;
-
-    if (poses.isNotEmpty) {
-      final pose = poses.first;
-      final landmarks = <PoseLandmarkType, PoseLandmark>{};
-      for (final lm in pose.landmarks.entries) {
-        landmarks[lm.key] = lm.value;
-      }
-
-      armExtension = _calculateArmExtension(landmarks);
-      bodyMotion = _calculateBodyMotion(landmarks);
-      poseConf = _calculatePoseConfidence(landmarks);
-
-      _updateBuffer(_armExtensionBuffer, armExtension);
-      _updateBuffer(_bodyMotionBuffer, bodyMotion);
-      _poseHistory.add(landmarks);
-      if (_poseHistory.length > _bufferSize) _poseHistory.removeAt(0);
-    }
+    // ── 6. Body-pose features ─────────────────────────────────────────────
+    // No pose model is bundled (see the class comment), so these stay zero —
+    // the same values the pose branch always produced, because it was never
+    // switched on.
+    const armExtension = 0.0;
+    const bodyMotion = 0.0;
+    const poseConf = 0.0;
 
     // ── 7. Sleeping state detection ───────────────────────────────────────
     if (motionMetric < 2.0 && bodyMotion < 1.5) {
@@ -862,101 +810,6 @@ class BoaCvService {
     return ResponseStrength.strong;
   }
 
-  // ── Pose Feature Calculations ─────────────────────────────────────────────
-
-  double _calculateArmExtension(Map<PoseLandmarkType, PoseLandmark> landmarks) {
-    double extension = 0.0;
-    int count = 0;
-
-    final leftShoulder = landmarks[PoseLandmarkType.leftShoulder];
-    final leftWrist = landmarks[PoseLandmarkType.leftWrist];
-    final rightShoulder = landmarks[PoseLandmarkType.rightShoulder];
-    final rightWrist = landmarks[PoseLandmarkType.rightWrist];
-
-    // LOWERED confidence threshold from 0.5 to 0.3
-    if (leftShoulder != null && leftWrist != null &&
-        leftShoulder.likelihood > 0.3 && leftWrist.likelihood > 0.3) {
-      extension += _distance(leftShoulder, leftWrist);
-      count++;
-    }
-    if (rightShoulder != null && rightWrist != null &&
-        rightShoulder.likelihood > 0.3 && rightWrist.likelihood > 0.3) {
-      extension += _distance(rightShoulder, rightWrist);
-      count++;
-    }
-
-    return count > 0 ? extension / count : 0.0;
-  }
-
-  double _calculateBodyMotion(Map<PoseLandmarkType, PoseLandmark> currentLandmarks) {
-    if (_poseHistory.isEmpty) return 0.0;
-
-    final prev = _poseHistory.last;
-    double totalDisplacement = 0.0;
-    int count = 0;
-
-    const trackedPoints = [
-      // Upper body (original)
-      PoseLandmarkType.leftShoulder,
-      PoseLandmarkType.rightShoulder,
-      PoseLandmarkType.leftElbow,
-      PoseLandmarkType.rightElbow,
-      PoseLandmarkType.leftWrist,
-      PoseLandmarkType.rightWrist,
-      // Lower body / torso — KEY FIX: captures whole-body jerks and kicks
-      PoseLandmarkType.leftHip,
-      PoseLandmarkType.rightHip,
-      PoseLandmarkType.leftKnee,
-      PoseLandmarkType.rightKnee,
-      PoseLandmarkType.leftAnkle,
-      PoseLandmarkType.rightAnkle,
-      // Head — captures head jerk even if face angle not big enough for headTurn
-      PoseLandmarkType.nose,
-      PoseLandmarkType.leftEar,
-    ];
-
-    for (final pt in trackedPoints) {
-      final curr = currentLandmarks[pt];
-      final previous = prev[pt];
-      // LOWERED confidence from 0.4 to 0.25
-      if (curr != null && previous != null &&
-          curr.likelihood > 0.25 && previous.likelihood > 0.25) {
-        final dx = curr.x - previous.x;
-        final dy = curr.y - previous.y;
-        totalDisplacement += sqrt(dx * dx + dy * dy);
-        count++;
-      }
-    }
-
-    return count > 0 ? totalDisplacement / count : 0.0;
-  }
-
-  double _calculatePoseConfidence(Map<PoseLandmarkType, PoseLandmark> landmarks) {
-    const keyPoints = [
-      PoseLandmarkType.leftShoulder,
-      PoseLandmarkType.rightShoulder,
-      PoseLandmarkType.leftElbow,
-      PoseLandmarkType.rightElbow,
-    ];
-
-    double totalConf = 0.0;
-    int count = 0;
-    for (final pt in keyPoints) {
-      final lm = landmarks[pt];
-      if (lm != null) {
-        totalConf += lm.likelihood;
-        count++;
-      }
-    }
-    return count > 0 ? totalConf / count : 0.0;
-  }
-
-  double _distance(PoseLandmark a, PoseLandmark b) {
-    final dx = a.x - b.x;
-    final dy = a.y - b.y;
-    return sqrt(dx * dx + dy * dy);
-  }
-
   // ── Multi-Face Infant Selection ───────────────────────────────────────────
 
   Face _selectInfantFace(List<Face> faces, int imgW, int imgH) {
@@ -1136,7 +989,6 @@ class BoaCvService {
 
   Future<void> dispose() async {
     await _faceDetector.close();
-    await _poseDetector?.close();
   }
 
   // ── Pixel-Diff Motion Detection ───────────────────────────────────────────

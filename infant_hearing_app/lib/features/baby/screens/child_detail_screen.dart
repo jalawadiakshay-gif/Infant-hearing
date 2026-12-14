@@ -360,6 +360,10 @@ class _Header extends StatelessWidget {
     final l = AppLocalizations.of(context);
     final level = ResultLevel.of(child.lastScreeningResult ?? child.status);
     final code = child.childCode;
+    final isAsha = context.select<AshaProvider, bool>((a) => a.isLoggedIn);
+    final myUid = context.select<CareProvider, String?>((c) => c.uid);
+    final ashaName = child.assignedAshaName ?? '';
+    final ashaPhone = child.assignedAshaPhone ?? '';
     return ClinicalCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -377,6 +381,18 @@ class _Header extends StatelessWidget {
                       '${ageLabel(l, child.dob)} · ${genderLabel(l, child.gender)}',
                       style: AppTextStyles.bodyMedium,
                     ),
+                    if (isAsha && myUid != null && child.isAssignedTo(myUid)) ...[
+                      const SizedBox(height: 4),
+                      InfoChip(icon: Icons.assignment_ind_rounded, label: l.tr('assignedToYou')),
+                    ],
+                    // Registered by this worker, since given to another one.
+                    if (isAsha && myUid != null && child.isGivenToAnotherWorker(myUid)) ...[
+                      const SizedBox(height: 4),
+                      InfoChip(
+                        icon: Icons.swap_horiz_rounded,
+                        label: l.tr('movedToAsha', {'name': ashaName.isEmpty ? l.tr('anotherAshaWorker') : ashaName}),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -430,6 +446,20 @@ class _Header extends StatelessWidget {
             ),
           if ((child.village ?? '').isNotEmpty)
             InfoRow(icon: Icons.location_on_outlined, label: l.tr('village'), value: child.village!),
+          // Parents: the ASHA worker the programme assigned to the baby.
+          if (!isAsha && ashaName.isNotEmpty) ...[
+            InfoRow(icon: Icons.health_and_safety_outlined, label: l.tr('yourAshaWorker'), value: ashaName),
+            if (ContactActions.canContact(ashaPhone))
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.s),
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 44)),
+                  onPressed: () => ContactActions.call(context, ashaPhone),
+                  icon: const Icon(Icons.call_rounded, size: 18),
+                  label: Text(l.tr('callAsha')),
+                ),
+              ),
+          ],
         ],
       ),
     );

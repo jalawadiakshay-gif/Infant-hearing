@@ -19,7 +19,19 @@ class Child {
   final String parentName;
   final String parentPhone;
   final String? village;
-  final String createdBy; // UID of ASHA worker
+
+  /// UID of whoever registered the baby (a parent or an ASHA worker).
+  final String createdBy;
+
+  /// The ASHA worker the programme assigned to this baby — usually for a baby
+  /// the family registered themselves. Set only from the admin dashboard; that
+  /// worker then sees the baby and can screen it, visit it and refer it.
+  final String? assignedAsha;
+
+  /// Name and mobile number of [assignedAsha], copied by the dashboard so the
+  /// family can contact the worker (the app cannot read worker profiles).
+  final String? assignedAshaName;
+  final String? assignedAshaPhone;
 
   // Birth Details & Medical Information
   final double? birthWeight;
@@ -61,6 +73,9 @@ class Child {
     required this.parentPhone,
     this.village,
     required this.createdBy,
+    this.assignedAsha,
+    this.assignedAshaName,
+    this.assignedAshaPhone,
     this.birthWeight,
     this.gestationalAge,
     this.birthType,
@@ -79,8 +94,11 @@ class Child {
     this.createdAt,
   });
 
-  factory Child.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+  factory Child.fromFirestore(DocumentSnapshot doc) =>
+      Child.fromMap(doc.id, doc.data() as Map<String, dynamic>);
+
+  factory Child.fromMap(String id, Map<String, dynamic> data) {
+    String? text(Object? v) => v is String && v.trim().isNotEmpty ? v.trim() : null;
 
     // Parse nested risk map
     final risk = data['risk'] as Map<String, dynamic>? ?? {};
@@ -92,7 +110,7 @@ class Child {
     final fu = data['followup'] as Map<String, dynamic>?;
 
     return Child(
-      childId: doc.id,
+      childId: id,
       childCode: data['childCode'] as String?,
       rchId: data['rchId'] as String?,
       name: data['name'] ?? '',
@@ -102,6 +120,9 @@ class Child {
       parentPhone: data['parentPhone'] ?? '',
       village: data['village'],
       createdBy: data['createdBy'] ?? '',
+      assignedAsha: text(data['assignedAsha']),
+      assignedAshaName: text(data['assignedAshaName']),
+      assignedAshaPhone: text(data['assignedAshaPhone']),
       birthWeight: (data['birthWeight'] as num?)?.toDouble(),
       gestationalAge: data['gestationalAge'] as int?,
       birthType: data['birthType'] as String?,
@@ -121,6 +142,8 @@ class Child {
     );
   }
 
+  /// The fields the app writes. The ASHA assignment is never written here:
+  /// only the dashboard sets it (the security rules refuse it from the app).
   Map<String, dynamic> toFirestore() {
     return {
       'name': name,
@@ -187,6 +210,9 @@ class Child {
       parentPhone: parentPhone,
       village: village,
       createdBy: createdBy,
+      assignedAsha: assignedAsha,
+      assignedAshaName: assignedAshaName,
+      assignedAshaPhone: assignedAshaPhone,
       birthWeight: birthWeight,
       gestationalAge: gestationalAge,
       birthType: birthType,
@@ -243,6 +269,9 @@ class Child {
       parentPhone: parentPhone ?? this.parentPhone,
       village: village ?? this.village,
       createdBy: createdBy,
+      assignedAsha: assignedAsha,
+      assignedAshaName: assignedAshaName,
+      assignedAshaPhone: assignedAshaPhone,
       birthWeight: birthWeight ?? this.birthWeight,
       gestationalAge: gestationalAge ?? this.gestationalAge,
       birthType: birthType ?? this.birthType,
@@ -261,6 +290,22 @@ class Child {
       createdAt: createdAt,
     );
   }
+
+  /// An ASHA worker has been assigned to this baby.
+  bool get hasAssignedAsha => assignedAsha != null;
+
+  /// [uid] is the ASHA worker assigned to this baby but did not register it:
+  /// a baby the family registered, or one the dashboard moved to [uid] from
+  /// the worker who registered it.
+  bool isAssignedTo(String uid) => assignedAsha == uid && createdBy != uid;
+
+  /// For an ASHA worker [ashaUid] (never ask it for a parent): she registered
+  /// the baby, but the programme has since assigned it to another ASHA worker
+  /// on the dashboard. It is that worker's baby now, so it is no longer part
+  /// of her work (lists, alerts, reminders). A parent's baby with an assigned
+  /// worker is still the parent's: BabyProvider applies this to workers only.
+  bool isGivenToAnotherWorker(String ashaUid) =>
+      createdBy == ashaUid && assignedAsha != null && assignedAsha != ashaUid;
 
   int get ageMonths {
     final now = DateTime.now();

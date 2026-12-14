@@ -26,6 +26,9 @@ import 'data/services/v2/app_firestore_service.dart';
 import 'data/services/v2/media_upload_queue.dart';
 import 'package:infant_hearing_app/features/records/services/screening_report_archive.dart';
 import 'package:infant_hearing_app/core/notifications/reminder_coordinator.dart';
+import 'package:infant_hearing_app/core/update/app_update_service.dart';
+import 'package:infant_hearing_app/core/account/local_data_wipe.dart';
+import 'package:infant_hearing_app/core/diagnostics/crash_reports.dart';
 import 'app.dart';
 
 void main() async {
@@ -36,6 +39,8 @@ void main() async {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
+    // Crash reports from field phones (release builds only).
+    await CrashReports.start();
 
     // Enable Firestore offline persistence
     FirebaseFirestore.instance.settings = const Settings(
@@ -65,6 +70,11 @@ void main() async {
     final speech = SpeechService();
 
     // ── 2. Firebase Services (V2 Architecture) ────────────────────────────
+    // "Please update" prompt (newest / oldest allowed build, set on the
+    // admin dashboard). Started at once: it also works before sign-in.
+    final appUpdate = AppUpdateService();
+    unawaited(appUpdate.start());
+
     final appFirestoreService = AppFirestoreService();
     // Retries screening videos/PDFs that could not upload (e.g. offline).
     final mediaUploadQueue = MediaUploadQueue(appFirestoreService)..start();
@@ -77,10 +87,11 @@ void main() async {
     // ── 3. Providers ──────────────────────────────────────────────────────
     // The account last used on this phone: signing in again works offline.
     final deviceAccounts = await DeviceAccountStore.open();
+    // Started below, once it knows how to clear a deleted account's data.
     final authProvider = AuthProvider(
       firestoreService: appFirestoreService,
       deviceAccounts: deviceAccounts,
-    )..start();
+    );
     final parentProvider = ParentProvider(firestoreService: appFirestoreService);
     final babyProvider = BabyProvider(firestoreService: appFirestoreService);
 
@@ -102,6 +113,15 @@ void main() async {
       firestoreService: appFirestoreService,
     );
 
+    // An account deleted on the admin dashboard: once the app learns of it
+    // (with internet), its records and files are removed from this phone.
+    authProvider.onAccountDeleted = LocalDataWipe(
+      endSession: appProvider.endSession,
+      uploads: mediaUploadQueue,
+      restartUpdateCheck: appUpdate.restart,
+    ).run;
+    authProvider.start();
+
     // Notifications: planned on the phone from the app's own data, so they
     // work offline and keep child health data on the device.
     ReminderCoordinator(
@@ -110,7 +130,6 @@ void main() async {
       care: careProvider,
       language: langProvider,
       uploads: mediaUploadQueue,
-      firestore: appFirestoreService,
     ).start();
 
     // Earlier screenings without a stored report get one (background).
@@ -134,6 +153,7 @@ void main() async {
           ChangeNotifierProvider.value(value: ashaProvider),
           ChangeNotifierProvider.value(value: careProvider),
           ChangeNotifierProvider(create: (_) => NavigationProvider()),
+          ChangeNotifierProvider.value(value: appUpdate),
           Provider.value(value: appFirestoreService),
           Provider.value(value: mediaUploadQueue),
           Provider.value(value: reportArchive),
@@ -165,6 +185,7 @@ void main() async {
   } catch (e, stack) {
     debugPrint('FATAL ERROR in main(): $e');
     debugPrint(stack.toString());
+    unawaited(CrashReports.startFailed(e, stack));
 
     // Minimal fallback app if everything fails
     runApp(MaterialApp(home: Scaffold(body: Center(child: Text('Fatal Error: $e')))));

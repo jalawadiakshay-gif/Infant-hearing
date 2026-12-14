@@ -54,7 +54,10 @@ enum BoaDbLevel {
     }
   }
 
-  String get label => '$value dB HL';
+  /// "70 dB": the app's test sound at that level. Not "dB HL": the sound files
+  /// are exact relative to each other, but how loud a phone plays them has not
+  /// been measured per phone model, so this is not a calibrated hearing level.
+  String get label => '$value dB';
 
   String get clinicalNote {
     switch (this) {
@@ -67,7 +70,8 @@ enum BoaDbLevel {
     }
   }
 
-  /// Asset path for the pre-calibrated WAV file for this level.
+  /// Asset path for the WAV file of this level (25 and 20 dB apart, played at
+  /// full media volume; not yet measured per phone model).
   String get assetPath {
     switch (this) {
       case BoaDbLevel.db45: return 'assets/audio/boa_45db.wav';
@@ -206,15 +210,14 @@ enum BoaOutcome {
   String get explanation {
     switch (this) {
       case BoaOutcome.favorableHearingResponse:
-        return 'The infant demonstrated consistent behavioral responses to calibrated sound stimuli '
-            'at 45 dB HL, indicating good hearing sensitivity. This is a favorable behavioral '
-            'screening result.';
+        return "The infant responded consistently to the app's 45 dB test sound, which suggests "
+            'good hearing sensitivity. This is a favorable behavioral screening result.';
       case BoaOutcome.monitor:
         return 'The infant showed some responses but the pattern requires monitoring. '
             'A repeat screening is recommended within 4 weeks.';
       case BoaOutcome.suspectedHearingLoss:
-        return 'The infant did not demonstrate clear behavioral responses even at 90 dB HL. '
-            'This is a significant indicator of possible moderate-to-severe hearing impairment. '
+        return "The infant did not respond clearly even to the app's loudest test sound (90 dB). "
+            'This may indicate a hearing impairment. '
             'Immediate formal diagnostic evaluation is strongly recommended.';
     }
   }

@@ -1,9 +1,32 @@
+import com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    // Firebase: google-services.json values, and Crashlytics mapping-file upload.
+    id("com.google.gms.google-services")
+    id("com.google.firebase.crashlytics")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Release signing key. Put the upload keystore details in android/key.properties
+// (format: android/key.properties.example). That file and the keystore are
+// git-ignored — never commit them, and keep a safe backup: Play Store updates
+// must be signed with the same key. Without the file, release builds are
+// signed with the debug key: fine for test builds, never for the Play Store.
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("key.properties")
+    if (file.exists()) FileInputStream(file).use { load(it) }
+}
+val hasReleaseKey = !keystoreProperties.getProperty("storeFile").isNullOrBlank()
+
+// Crash reports: each release build uploads its R8 mapping file to Firebase
+// Crashlytics, so the console shows exact Java/Kotlin stack traces. That needs
+// internet; to build offline: flutter build apk --release -P crashlyticsUpload=false
+val crashlyticsUpload = providers.gradleProperty("crashlyticsUpload").orNull != "false"
 
 android {
     namespace = "com.example.infant_hearing_app"
@@ -31,11 +54,23 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
+            configure<CrashlyticsExtension> {
+                mappingFileUploadEnabled = crashlyticsUpload
+            }
         }
     }
 }

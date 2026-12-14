@@ -4,25 +4,45 @@ import 'package:flutter/material.dart';
 import '../../../data/models/v2/child.dart';
 import '../../../data/services/v2/app_firestore_service.dart';
 
-/// Children registered by the signed-in user (a parent's own children, or
-/// the infants an ASHA worker registered) plus the "active" child that the
-/// questionnaire and BOA test are recorded against.
+/// Children of the signed-in user — a parent's own children, or the infants
+/// an ASHA worker registered or was assigned to — plus the "active" child
+/// that the questionnaire and BOA test are recorded against.
 class BabyProvider extends ChangeNotifier {
   final AppFirestoreService firestoreService;
 
   BabyProvider({required this.firestoreService});
 
+  /// Every baby the user can read.
+  List<Child> _all = [];
+
+  /// The user's work: for an ASHA worker without the babies she registered
+  /// that the programme has since given to another worker.
   List<Child> _children = [];
   String? _selectedId;
   bool _isSaving = false;
   bool _loaded = false;
   bool _timedOut = false;
   String? _uid;
-  StreamSubscription<({List<Child> children, bool fromCache})>? _sub;
+  bool _includeAssigned = false;
+  StreamSubscription<ChildrenSnapshot>? _sub;
   String? _errorMessage;
 
+  /// The babies to work on (lists, alerts, reminders). For an ASHA worker a
+  /// baby she registered but the programme assigned to another worker on the
+  /// dashboard is left out: it is that worker's baby now.
   List<Child> get babies => List.unmodifiable(_children);
   List<Child> get children => babies;
+
+  /// Every baby the user can read, also those moved to another worker — for
+  /// the monthly report (her registrations still count) and for finding the
+  /// baby of an older record ([childById]).
+  List<Child> get allBabies => List.unmodifiable(_all);
+
+  void _setChildren(List<Child> all) {
+    _all = all;
+    final uid = _uid;
+    _children = _includeAssigned && uid != null ? [for (final c in all) if (!c.isGivenToAnotherWorker(uid)) c] : all;
+  }
 
   /// The active child (defaults to the most recently registered one).
   Child? get baby {
@@ -50,7 +70,7 @@ class BabyProvider extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
 
   Child? childById(String id) {
-    for (final c in _children) {
+    for (final c in _all) {
       if (c.childId == id) return c;
     }
     return null;
@@ -69,19 +89,25 @@ class BabyProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Starts listening to the user's children. Completes on the first
+  /// Starts listening to the user's children ([includeAssigned]: also the
+  /// babies assigned to this ASHA worker). Completes on the first
   /// authoritative snapshot or after [timeout] (offline first login).
-  Future<void> listenForUser(String uid, {Duration timeout = const Duration(seconds: 8)}) async {
-    if (_uid == uid && _sub != null) return;
+  Future<void> listenForUser(
+    String uid, {
+    bool includeAssigned = false,
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    if (_uid == uid && _includeAssigned == includeAssigned && _sub != null) return;
     await stop(notify: false);
     _uid = uid;
+    _includeAssigned = includeAssigned;
     _loaded = false;
     _timedOut = false;
     _errorMessage = null;
     final first = Completer<void>();
-    _sub = firestoreService.watchChildren(uid).listen(
+    final sub = firestoreService.watchChildren(uid, includeAssigned: includeAssigned).listen(
       (snap) {
-        _children = snap.children;
+        _setChildren(snap.children);
         // An empty answer from the local cache is not trustworthy (fresh
         // install, offline) — wait for the server before saying "none".
         if (!snap.fromCache || snap.children.isNotEmpty) _loaded = true;
@@ -94,24 +120,34 @@ class BabyProvider extends ChangeNotifier {
         notifyListeners();
       },
     );
+    _sub = sub;
     try {
       await first.future.timeout(timeout);
     } on TimeoutException {
+      // Only if this is still the running list (not stopped or replaced by
+      // another user's meanwhile).
+      if (!identical(_sub, sub)) return;
       debugPrint('[BabyProvider] children not confirmed yet (offline?)');
       _timedOut = true;
       notifyListeners();
     }
   }
 
+  /// Stops the list. The state is cleared at once, before the subscription
+  /// has finished cancelling, so a [listenForUser] started meanwhile (the
+  /// next user's session) is never undone by this call.
   Future<void> stop({bool notify = true}) async {
-    await _sub?.cancel();
+    final cancelling = _sub?.cancel();
     _sub = null;
     _uid = null;
+    _includeAssigned = false;
+    _all = [];
     _children = [];
     _selectedId = null;
     _loaded = false;
     _timedOut = false;
     if (notify) notifyListeners();
+    await cancelling;
   }
 
   /// Registers a child and makes it the active child. Returns the new id,
@@ -161,7 +197,7 @@ class BabyProvider extends ChangeNotifier {
       final childId = await firestoreService.registerChild(newChild);
       // Optimistic add so navigation can continue before the stream fires.
       if (childById(childId) == null) {
-        _children = [newChild.copyWith(childId: childId), ..._children];
+        _setChildren([newChild.copyWith(childId: childId), ..._all]);
       }
       _selectedId = childId;
       _loaded = true;
@@ -217,9 +253,9 @@ class BabyProvider extends ChangeNotifier {
     notifyListeners();
     try {
       await firestoreService.updateChild(updated);
-      _children = [
-        for (final c in _children) c.childId == updated.childId ? updated : c,
-      ];
+      _setChildren([
+        for (final c in _all) c.childId == updated.childId ? updated : c,
+      ]);
       return true;
     } catch (e) {
       _errorMessage = e.toString();

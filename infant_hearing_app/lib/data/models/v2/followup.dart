@@ -10,6 +10,12 @@ class Followup {
   final DateTime visitDate;
   final bool completed;
   final DateTime? completedAt;
+
+  /// Who marked the visit done — the ASHA worker assigned to a baby can close
+  /// a visit that the family's own screening scheduled. A visit closed
+  /// automatically by a new screening is credited to whoever did that
+  /// screening. Null on older records and on visits closed on the dashboard.
+  final String? completedBy;
   final String? notes;
 
   /// Why the visit is needed — one of [FollowupPurpose] values
@@ -28,6 +34,7 @@ class Followup {
     required this.visitDate,
     this.completed = false,
     this.completedAt,
+    this.completedBy,
     this.notes,
     this.purpose,
     this.outcome,
@@ -44,6 +51,7 @@ class Followup {
       visitDate: (data['visitDate'] as Timestamp).toDate(),
       completed: data['completed'] ?? false,
       completedAt: (data['completedAt'] as Timestamp?)?.toDate(),
+      completedBy: data['completedBy'] is String ? data['completedBy'] as String : null,
       notes: data['notes'],
       purpose: data['purpose'] as String?,
       outcome: data['outcome'] as String?,
@@ -82,12 +90,17 @@ class Followup {
       visitDate: visitDate ?? this.visitDate,
       completed: completed ?? this.completed,
       completedAt: completedAt ?? this.completedAt,
+      completedBy: completedBy,
       notes: notes ?? this.notes,
       purpose: purpose,
       outcome: outcome,
       createdAt: createdAt,
     );
   }
+
+  /// Credited to [uid] in the monthly report: [uid] closed it, or it is
+  /// theirs and nobody else is recorded as having closed it.
+  bool isWorkOf(String uid) => completedBy == null ? ashaId == uid : completedBy == uid;
 
   bool get isOverdue {
     if (completed) return false;

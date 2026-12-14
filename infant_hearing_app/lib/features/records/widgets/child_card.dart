@@ -18,12 +18,22 @@ class ChildCard extends StatelessWidget {
   final VoidCallback? onTap;
   final bool showParent;
 
+  /// ASHA worker lists: the programme assigned this baby to the worker, who
+  /// did not register it (the family registered it, or the baby was moved
+  /// from another worker). Shown as "Assigned to you".
+  final bool assignedToMe;
+
+  /// Parents: name the ASHA worker assigned to the baby, if any.
+  final bool showAsha;
+
   const ChildCard({
     super.key,
     required this.child,
     this.nextVisit,
     this.onTap,
     this.showParent = false,
+    this.assignedToMe = false,
+    this.showAsha = false,
   });
 
   @override
@@ -64,6 +74,13 @@ class ChildCard extends StatelessWidget {
                       Text(
                         l.tr('parentOf', {'name': child.parentName}),
                         style: AppTextStyles.bodySmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    if (showAsha && (child.assignedAshaName ?? '').isNotEmpty)
+                      Text(
+                        l.tr('ashaWorkerLine', {'name': child.assignedAshaName!}),
+                        style: AppTextStyles.bodySmall.copyWith(color: AppColors.primary),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -121,12 +138,15 @@ class ChildCard extends StatelessWidget {
               ],
             ),
           ],
-          if (risks.isNotEmpty) ...[
+          if (risks.isNotEmpty || assignedToMe) ...[
             const SizedBox(height: AppSpacing.s),
             Wrap(
               spacing: 6,
               runSpacing: 6,
-              children: risks.map((k) => RiskChip(label: l.tr(k))).toList(),
+              children: [
+                if (assignedToMe) InfoChip(icon: Icons.assignment_ind_rounded, label: l.tr('assignedToYou')),
+                ...risks.map((k) => RiskChip(label: l.tr(k))),
+              ],
             ),
           ],
         ],
@@ -155,6 +175,39 @@ class RiskChip extends StatelessWidget {
           const Icon(Icons.priority_high_rounded, size: 12, color: AppColors.warning),
           const SizedBox(width: 2),
           Text(label, style: AppTextStyles.caption.copyWith(color: AppColors.warning, fontSize: 11.5)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Blue chip with neutral information about a child (e.g. who registered it).
+class InfoChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  const InfoChip({super.key, required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceInfo,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusS),
+        border: Border.all(color: AppColors.info.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: AppColors.info),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              label,
+              style: AppTextStyles.caption.copyWith(color: AppColors.info, fontSize: 11.5),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
     );

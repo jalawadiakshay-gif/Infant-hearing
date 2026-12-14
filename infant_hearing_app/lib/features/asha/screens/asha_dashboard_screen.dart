@@ -222,6 +222,7 @@ class AshaDashboardScreen extends StatelessWidget {
                       child: c,
                       nextVisit: nextVisit[c.childId],
                       showParent: true,
+                      assignedToMe: asha != null && c.isAssignedTo(asha.uid),
                       onTap: () => ScreeningLauncher.detail(context, c),
                     ),
                     const SizedBox(height: AppSpacing.s),

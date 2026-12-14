@@ -46,9 +46,14 @@ class BoaSessionRecorder {
 
   static int max0(int v) => v < 0 ? 0 : v;
 
-  static Future<String> newSessionPath(String childKey) async {
+  /// Where session videos are kept on the phone (a folder per baby).
+  static Future<Directory> videosFolder() async {
     final dir = await getApplicationDocumentsDirectory();
-    final folder = Directory('${dir.path}/BaalshravyaVideos/$childKey');
+    return Directory('${dir.path}/BaalshravyaVideos');
+  }
+
+  static Future<String> newSessionPath(String childKey) async {
+    final folder = Directory('${(await videosFolder()).path}/$childKey');
     if (!folder.existsSync()) folder.createSync(recursive: true);
     return '${folder.path}/BOA_${DateTime.now().millisecondsSinceEpoch}.mp4';
   }
