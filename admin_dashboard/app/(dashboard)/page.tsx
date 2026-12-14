@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { Baby, CalendarClock, CheckCircle2, ChevronRight, ClipboardList, Clock, Hospital, Search, X } from "lucide-react";
+import { Baby, CalendarClock, CheckCircle2, ChevronRight, ClipboardList, Clock, Hospital, Search, UserX, X } from "lucide-react";
 import {
   Badge,
   Button,
   Card,
   EmptyState,
   ErrorNotice,
+  Notice,
   PageHeader,
   RefreshButton,
   ResultBadge,
@@ -17,7 +18,7 @@ import {
   StatCard,
 } from "@/components/ui";
 import { ReportButton, useReportViewer } from "@/components/report-viewer";
-import { alertText, TEST_NAME } from "@/lib/labels";
+import { alertText, plural, TEST_NAME } from "@/lib/labels";
 import { useApi } from "@/lib/use-api";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import type { OverviewData } from "@/lib/types";
@@ -60,6 +61,17 @@ export default function HomePage() {
       {error && (
         <div className="mb-6">
           <ErrorNotice message={error} onRetry={reload} />
+        </div>
+      )}
+
+      {t && t.deletionRequests > 0 && (
+        <div className="mb-6">
+          <Notice tone="refer" icon={UserX}>
+            {plural(t.deletionRequests, "parent has", "parents have")} asked for their account and records to be deleted.{" "}
+            <Link href="/account-deletion" className="font-semibold underline">
+              Review the requests
+            </Link>
+          </Notice>
         </div>
       )}
 

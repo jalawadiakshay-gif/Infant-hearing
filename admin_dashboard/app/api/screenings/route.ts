@@ -1,14 +1,15 @@
 export const dynamic = "force-dynamic";
 
-import { requireAdmin } from "@/lib/require-admin";
+import { requireStaff } from "@/lib/require-admin";
+import { scopeRecords } from "@/lib/server/scope";
 import { loadRecords, serverError } from "@/lib/server/records";
 
 /** All screenings with child and examiner names, newest first. */
 export async function GET(req: Request) {
-  const auth = await requireAdmin(req);
+  const auth = await requireStaff(req);
   if ("error" in auth) return auth.error;
   try {
-    const { screenings } = await loadRecords();
+    const { screenings } = scopeRecords(await loadRecords(), auth);
     // The list does not need questionnaire answers; keep the payload small.
     const rows = screenings.map(({ q, ...s }) => ({
       ...s,

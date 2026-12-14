@@ -22,6 +22,77 @@ export interface AppUser {
   /** Firebase Auth account disabled by an administrator. */
   disabled?: boolean;
   createdAt?: string;
+  /** Parent asked in the app for the account and records to be deleted. */
+  deletionRequestedAt?: string;
+}
+
+/** A parent account on the Account deletion page. */
+export interface ParentAccountRow {
+  uid: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  createdAt: string | null;
+  deletionRequestedAt: string | null;
+  babies: number;
+  screenings: number;
+}
+
+export type AuditAction =
+  | "asha.create"
+  | "asha.pinReset"
+  | "asha.disable"
+  | "asha.enable"
+  | "asha.edit"
+  | "asha.delete"
+  | "asha.remind"
+  | "staff.add"
+  | "staff.remove"
+  | "account.delete"
+  | "child.assignAsha"
+  | "app.config"
+  | "report.open";
+
+/** A read-only dashboard account (doctor, district official), on the Dashboard users page. */
+export interface DashboardUser {
+  uid: string;
+  email: string;
+  name: string;
+  /** Job and workplace, e.g. "ENT surgeon, District Hospital". */
+  title: string | null;
+  /** Sees only this district's babies; null = all districts. */
+  district: string | null;
+  addedAt: string | null;
+  addedBy: string | null;
+  /** Last sign-in (any Firebase sign-in, normally the dashboard). */
+  lastSignIn: string | null;
+}
+
+/** The last WhatsApp reminder about overdue visits opened for a worker. */
+export interface LastReminder {
+  at: string | null;
+  /** E-mail of the admin who opened it. */
+  by: string | null;
+  visits: number;
+}
+
+/** One line of the Activity log. */
+export interface AuditEntry {
+  id: string;
+  at: string | null;
+  actorEmail: string | null;
+  action: AuditAction;
+  targetLabel: string | null;
+  details: Record<string, string | number | boolean | null> | null;
+}
+
+/** What happened to one baby in POST /api/children/assign. */
+export interface AssignResult {
+  childId: string;
+  status: "assigned" | "removed" | "unchanged" | "error";
+  error?: string;
+  visitsMoved?: number;
+  referralsMoved?: number;
 }
 
 /** A registered infant, normalised and joined with the registering user. */
@@ -35,11 +106,16 @@ export interface ChildRow {
   parentName: string;
   parentPhone: string;
   village: string | null;
-  /** District of the ASHA worker who registered the child (if any). */
+  /** District of the ASHA worker who looks after the child (if any). */
   district: string | null;
   createdBy: string;
   registeredByName: string | null;
   registeredByRole: string | null;
+  /** The ASHA worker assigned to the baby on this dashboard (usually for a baby its family registered). */
+  assignedAsha: { uid: string; name: string; ashaId: string | null; disabled: boolean } | null;
+  /** Who looks after the baby: the assigned ASHA worker, else the ASHA worker who registered it. */
+  ashaUid: string | null;
+  ashaName: string | null;
   birthWeight: number | null;
   gestationalAge: number | null;
   birthType: string | null;
@@ -154,11 +230,20 @@ export interface FollowupRow {
   childCode: string | null;
   village: string | null;
   district: string | null;
+  /** Who owns the visit (the ASHA worker, or a parent for the family's own screening). */
   ashaId: string;
   ashaName: string | null;
+  /**
+   * The ASHA worker who should do the visit: the owner if an ASHA worker,
+   * otherwise the worker assigned to the baby; null when the family has none.
+   */
+  workerUid: string | null;
+  workerName: string | null;
   visitDate: string | null;
   completed: boolean;
   completedAt: string | null;
+  /** Who marked the visit done (null on older records). */
+  completedBy: string | null;
   notes: string | null;
   purpose: string | null;
   outcome: string | null;
@@ -168,6 +253,8 @@ export interface FollowupRow {
 
 export interface AshaPerformance extends AppUser {
   childrenRegistered: number;
+  /** Babies registered by their families and assigned to this worker. */
+  babiesAssigned: number;
   childrenScreened: number;
   screeningsDone: number;
   referralsMade: number;
@@ -242,6 +329,8 @@ export interface OverviewData {
     ashas: number;
     activeAshas30d: number;
     screeningsThisMonth: number;
+    /** Parents who asked in the app for their account to be deleted. */
+    deletionRequests: number;
   };
   attention: AttentionItem[];
   /** The most recent screenings (without answers and trial data). */

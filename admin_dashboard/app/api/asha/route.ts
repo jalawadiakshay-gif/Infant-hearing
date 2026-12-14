@@ -2,10 +2,14 @@ export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
 import { db, getAdminAuth } from "@/lib/firebase-admin";
-import { requireAdmin } from "@/lib/require-admin";
+import { requireAdmin, requireStaff } from "@/lib/require-admin";
+import { scopeRecords } from "@/lib/server/scope";
 import { FieldValue } from "firebase-admin/firestore";
 import { loadRecords, serverError } from "@/lib/server/records";
 import { deletionBlockers } from "@/lib/asha-delete";
+import { visitWorkerUid } from "@/lib/asha-assign";
+import { recordAudit } from "@/lib/server/audit";
+import { markAccountDeleted } from "@/lib/server/deleted-accounts";
 import type { AshaPerformance } from "@/lib/types";
 
 /**
@@ -23,24 +27,26 @@ const PHONE_RE = /^[6-9]\d{9}$/;
 
 /** ASHA workers with their programme figures (best coverage first). */
 export async function GET(req: Request) {
-  const auth = await requireAdmin(req);
+  const auth = await requireStaff(req);
   if ("error" in auth) return auth.error;
   try {
-    const { ashas, children, screenings, referrals, followups } = await loadRecords();
+    const { ashas, children, screenings, referrals, followups } = scopeRecords(await loadRecords(), auth);
     const workers: AshaPerformance[] = ashas.map((a) => {
       const mine = children.filter((c) => c.createdBy === a.uid);
       const myScreenings = screenings.filter((s) => s.conductedBy === a.uid);
       const myReferrals = referrals.filter((r) => r.ashaId === a.uid);
-      const myFollowups = followups.filter((f) => f.ashaId === a.uid);
+      const myFollowups = followups.filter((f) => visitWorkerUid(f) === a.uid);
       return {
         ...a,
         childrenRegistered: mine.length,
+        babiesAssigned: children.filter((c) => c.assignedAsha?.uid === a.uid && c.createdBy !== a.uid).length,
         childrenScreened: mine.filter((c) => c.lastScreening).length,
         screeningsDone: myScreenings.length,
         referralsMade: myReferrals.length,
         pendingReferrals: myReferrals.filter((r) => r.status === "pending").length,
         followupsDone: myFollowups.filter((f) => f.completed).length,
-        overdueVisits: myFollowups.filter((f) => f.isOverdue).length,
+        // Also the overdue visits the family planned for a baby assigned to her (she sees them in the app).
+        overdueVisits: followups.filter((f) => f.isOverdue && f.workerUid === a.uid).length,
         lastActivity: myScreenings[0]?.date ?? null,
       };
     });
@@ -94,6 +100,7 @@ export async function POST(req: Request) {
       lang: "en",
       createdAt: FieldValue.serverTimestamp(),
     });
+    await recordAudit(auth.user, "asha.create", { uid: user.uid, label: `${ashaId} · ${name}` });
     return NextResponse.json({ uid: user.uid, ashaId }, { status: 201 });
   } catch (err) {
     const code = (err as { code?: string }).code ?? "";
@@ -164,6 +171,27 @@ export async function PATCH(req: Request) {
     if (Object.keys(profileUpdate).length > 0) {
       await db.collection("users").doc(uid).set(profileUpdate, { merge: true });
     }
+    // Families see the name and number of their baby's worker: keep that copy current.
+    const contact: Record<string, string> = {};
+    if (typeof profileUpdate.name === "string") contact.assignedAshaName = profileUpdate.name;
+    if (typeof profileUpdate.phone === "string") contact.assignedAshaPhone = profileUpdate.phone;
+    if (Object.keys(contact).length > 0) {
+      const assigned = await db.collection("children").where("assignedAsha", "==", uid).get();
+      for (let i = 0; i < assigned.docs.length; i += 400) {
+        const batch = db.batch();
+        assigned.docs.slice(i, i + 400).forEach((d) => batch.update(d.ref, contact));
+        await batch.commit();
+      }
+    }
+
+    const before = profile.data() ?? {};
+    const target = { uid, label: `${before.ashaId ?? "ASHA"} · ${profileUpdate.name ?? before.name ?? ""}` };
+    if (authUpdate.password !== undefined) await recordAudit(auth.user, "asha.pinReset", target);
+    if (authUpdate.disabled !== undefined) {
+      await recordAudit(auth.user, authUpdate.disabled ? "asha.disable" : "asha.enable", target);
+    }
+    const edited = Object.keys(profileUpdate).filter((k) => k !== "disabled");
+    if (edited.length > 0) await recordAudit(auth.user, "asha.edit", target, { fields: edited.join(", ") });
     return NextResponse.json({ ok: true });
   } catch (err) {
     return serverError("api/asha PATCH", err);
@@ -172,9 +200,9 @@ export async function PATCH(req: Request) {
 
 /**
  * Deletes an ASHA worker's account (sign-in + profile), for mistakes and test
- * accounts. Refused while the worker has any babies, screenings, referrals or
- * home visits: such a worker is disabled instead, so no baby is left without
- * an ASHA worker. `DELETE /api/asha?uid=…`
+ * accounts. Refused while the worker has any babies (registered or assigned),
+ * screenings, referrals or home visits: such a worker is disabled instead, so
+ * no baby is left without an ASHA worker. `DELETE /api/asha?uid=…`
  */
 export async function DELETE(req: Request) {
   const auth = await requireAdmin(req);
@@ -192,13 +220,14 @@ export async function DELETE(req: Request) {
 
     const count = async (collection: string, field: string) =>
       (await db.collection(collection).where(field, "==", uid).count().get()).data().count;
-    const [babies, screenings, referrals, visits] = await Promise.all([
+    const [babies, assigned, screenings, referrals, visits] = await Promise.all([
       count("children", "createdBy"),
+      count("children", "assignedAsha"),
       count("screenings", "conductedBy"),
       count("referrals", "ashaId"),
       count("followups", "ashaId"),
     ]);
-    const blockers = deletionBlockers({ babies, screenings, referrals, visits });
+    const blockers = deletionBlockers({ babies, assigned, screenings, referrals, visits });
     if (blockers.length > 0) {
       return NextResponse.json(
         { error: `This worker has ${blockers.join(", ")}, so the account cannot be deleted. Disable it instead.`, blockers },
@@ -207,13 +236,18 @@ export async function DELETE(req: Request) {
     }
 
     // Sign-in first (also removes a linked Google login), then the profile —
-    // a retry after a half-finished delete still completes.
+    // a retry after a half-finished delete still completes. The deletion
+    // record tells the worker's phone to remove its copy.
     try {
       await getAdminAuth().deleteUser(uid);
     } catch (err) {
       if ((err as { code?: string }).code !== "auth/user-not-found") throw err;
     }
+    await markAccountDeleted(uid);
+    await db.collection("visitReminders").doc(uid).delete(); // last overdue-visit reminder, if any
     await ref.delete();
+    const gone = profile.data() ?? {};
+    await recordAudit(auth.user, "asha.delete", { uid, label: `${gone.ashaId ?? "ASHA"} · ${gone.name ?? ""}` });
     return NextResponse.json({ ok: true });
   } catch (err) {
     return serverError("api/asha DELETE", err);

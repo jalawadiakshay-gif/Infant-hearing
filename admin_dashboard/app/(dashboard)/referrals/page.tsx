@@ -20,6 +20,7 @@ import {
   Table,
 } from "@/components/ui";
 import ReferralDialog from "@/components/referral-dialog";
+import { useIsAdmin } from "@/components/auth-provider";
 import { REFERRAL_OUTCOME_LABELS, REFERRAL_STATUS_LABELS } from "@/lib/analytics";
 import { useApi } from "@/lib/use-api";
 import { cn, downloadCsv, formatDate, todayStamp } from "@/lib/utils";
@@ -49,6 +50,7 @@ export default function ReferralsPage() {
   const [view, setView] = useState<View>("action");
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState<ReferralRow | null>(null);
+  const isAdmin = useIsAdmin(); // read-only viewers cannot update referrals
 
   const all = useMemo(() => data?.referrals ?? [], [data]);
   const count = (v: View) => all.filter((r) => inView(r, v)).length;
@@ -164,8 +166,8 @@ export default function ReferralsPage() {
           />
         </div>
         <p className="mt-3 text-xs text-slate-500">
-          Steps: Waiting for appointment → Appointment fixed → Visited hospital → Hospital test done → Closed. Use “Update” to
-          record each step and the hospital result.
+          Steps: Waiting for appointment → Appointment fixed → Visited hospital → Hospital test done → Closed.
+          {isAdmin && " Use “Update” to record each step and the hospital result."}
         </p>
       </Card>
 
@@ -219,9 +221,11 @@ export default function ReferralsPage() {
                     )}
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <Button icon={Pencil} onClick={() => setEditing(r)} className="h-8 px-3 text-xs">
-                      Update
-                    </Button>
+                    {isAdmin && (
+                      <Button icon={Pencil} onClick={() => setEditing(r)} className="h-8 px-3 text-xs">
+                        Update
+                      </Button>
+                    )}
                   </td>
                 </tr>
               );

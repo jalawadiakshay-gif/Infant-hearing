@@ -1,8 +1,10 @@
 export const dynamic = "force-dynamic";
 
-import { requireAdmin } from "@/lib/require-admin";
+import { requireStaff } from "@/lib/require-admin";
+import { scopeRecords } from "@/lib/server/scope";
 import { loadRecords, serverError } from "@/lib/server/records";
 import { indicators } from "@/lib/analytics";
+import { visitWorkerUid } from "@/lib/asha-assign";
 import type { ReportData } from "@/lib/types";
 
 /**
@@ -11,7 +13,7 @@ import type { ReportData } from "@/lib/types";
  * Defaults to the current month.
  */
 export async function GET(req: Request) {
-  const auth = await requireAdmin(req);
+  const auth = await requireStaff(req);
   if ("error" in auth) return auth.error;
 
   const url = new URL(req.url);
@@ -28,11 +30,11 @@ export async function GET(req: Request) {
   const to = new Date(toInclusive.getFullYear(), toInclusive.getMonth(), toInclusive.getDate() + 1);
 
   try {
-    const { ashas, children, screenings, referrals, followups } = await loadRecords();
+    const { ashas, children, screenings, referrals, followups } = scopeRecords(await loadRecords(), auth);
 
     const overall = indicators(from, to, children, screenings, referrals, followups);
 
-    // By district (of the registering ASHA worker).
+    // By district (of the ASHA worker who looks after the baby).
     const districtOf = new Map(children.map((c) => [c.childId, c.district ?? "Not recorded"]));
     const districts = [...new Set(children.map((c) => c.district ?? "Not recorded"))];
     const byDistrict = districts
@@ -53,7 +55,8 @@ export async function GET(req: Request) {
       .filter((d) => d.registered + d.screenings + d.referralsMade + d.visitsCompleted > 0)
       .sort((a, b) => b.screenings - a.screenings);
 
-    // By ASHA worker (her registrations, her screenings, her visits).
+    // By ASHA worker (her registrations, her screenings, her referrals, the
+    // visits she owns or closed — also for babies assigned to her).
     const byAsha = ashas
       .map((a) => ({
         uid: a.uid,
@@ -66,7 +69,8 @@ export async function GET(req: Request) {
           children.filter((c) => c.createdBy === a.uid),
           screenings.filter((s) => s.conductedBy === a.uid),
           referrals.filter((r) => r.ashaId === a.uid),
-          followups.filter((f) => f.ashaId === a.uid),
+          followups.filter((f) => visitWorkerUid(f) === a.uid),
+          { allScreenings: screenings, allChildren: children },
         ),
       }))
       .sort((a, b) => b.screenings - a.screenings || a.name.localeCompare(b.name));

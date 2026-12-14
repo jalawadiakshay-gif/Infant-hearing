@@ -77,7 +77,7 @@ ui-debug.log
 
 # ── Project report (Word/PDF/figures: large generated files; keep the report
 #    off the public web until it has been submitted and checked) ────────────
-report/
+/report/
 
 # ── Test recordings and session videos ──────────────────────────────────────
 *.mp4

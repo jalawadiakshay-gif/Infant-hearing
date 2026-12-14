@@ -2,7 +2,8 @@ export const dynamic = "force-dynamic";
 
 import { FieldValue } from "firebase-admin/firestore";
 import { db } from "@/lib/firebase-admin";
-import { requireAdmin } from "@/lib/require-admin";
+import { requireAdmin, requireStaff } from "@/lib/require-admin";
+import { scopeRecords } from "@/lib/server/scope";
 import { loadRecords, serverError } from "@/lib/server/records";
 
 const STATUSES = ["pending", "scheduled", "visited", "tested", "resolved"];
@@ -10,10 +11,10 @@ const OUTCOMES = ["normal", "hearing_loss", "repeat"];
 
 /** All referrals with child and ASHA names, newest first. */
 export async function GET(req: Request) {
-  const auth = await requireAdmin(req);
+  const auth = await requireStaff(req);
   if ("error" in auth) return auth.error;
   try {
-    const { referrals } = await loadRecords();
+    const { referrals } = scopeRecords(await loadRecords(), auth);
     return Response.json({ referrals, total: referrals.length });
   } catch (err) {
     return serverError("api/referrals", err);

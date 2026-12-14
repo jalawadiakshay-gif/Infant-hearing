@@ -458,6 +458,8 @@ export function EmptyState({ icon: Icon, title, message }: { icon: React.Element
   );
 }
 
+/** Loading placeholder rows. They are table rows (<tr>), so always put them
+ *  inside a <Table>, never straight into a <div> or <Card>. */
 export function SkeletonRows({ rows = 6, cols = 5 }: { rows?: number; cols?: number }) {
   return (
     <>

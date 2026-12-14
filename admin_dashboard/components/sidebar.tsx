@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Baby, CalendarCheck, FileBarChart, FileText, Hospital, House, LogOut, Menu, Users, X } from "lucide-react";
+import { Baby, CalendarCheck, FileBarChart, FileText, History, Hospital, House, LogOut, Menu, Smartphone, UserCog, UserX, Users, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/components/auth-provider";
 import { LogoMark } from "@/components/logo";
+import { isAdminOnlyPath } from "@/lib/staff";
 
 const groups = [
   {
@@ -24,6 +25,10 @@ const groups = [
     items: [
       { href: "/asha-workers", icon: Users, label: "ASHA workers", hint: "Accounts, PINs and work done" },
       { href: "/reports", icon: FileBarChart, label: "Monthly report", hint: "Programme figures, PDF and CSV" },
+      { href: "/account-deletion", icon: UserX, label: "Account deletion", hint: "Parents who asked for their data to be deleted" },
+      { href: "/activity", icon: History, label: "Activity log", hint: "Who changed accounts or opened reports" },
+      { href: "/app-updates", icon: Smartphone, label: "App updates", hint: "Ask phones with an old version to update" },
+      { href: "/dashboard-users", icon: UserCog, label: "Dashboard users", hint: "Read-only access for doctors and officials" },
     ],
   },
 ];
@@ -42,9 +47,14 @@ function Brand() {
 
 function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
+  const { role } = useAuth();
+  // Read-only viewers do not see the administrators' pages.
+  const visible = groups
+    .map((g) => ({ ...g, items: g.items.filter((i) => role === "admin" || !isAdminOnlyPath(i.href)) }))
+    .filter((g) => g.items.length > 0);
   return (
     <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Main">
-      {groups.map((g) => (
+      {visible.map((g) => (
         <div key={g.label}>
           <p className="px-3 pb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">{g.label}</p>
           <div className="space-y-0.5">
@@ -75,7 +85,7 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 function UserBox() {
-  const { user, signOutNow } = useAuth();
+  const { user, signOutNow, role, district } = useAuth();
   return (
     <div className="border-t border-line p-3">
       <div className="flex items-center gap-3 px-2 py-2">
@@ -86,7 +96,9 @@ function UserBox() {
           <p className="truncate text-sm font-semibold text-ink" title={user?.email ?? ""}>
             {user?.email ?? "Administrator"}
           </p>
-          <p className="text-xs text-slate-500">Programme administrator</p>
+          <p className="text-xs text-slate-500">
+            {role === "viewer" ? `Read-only${district ? ` · ${district}` : ""}` : "Programme administrator"}
+          </p>
         </div>
       </div>
       <button

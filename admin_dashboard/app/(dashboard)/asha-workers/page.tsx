@@ -21,7 +21,9 @@ import {
 } from "@/components/ui";
 import { ashaLoginMessage, whatsappLink, type AshaLogin } from "@/lib/share";
 import { deletionBlockers } from "@/lib/asha-delete";
+import { plural } from "@/lib/labels";
 import { sendJson, useApi } from "@/lib/use-api";
+import { useIsAdmin } from "@/components/auth-provider";
 import { cn, formatRelativeDate, pct } from "@/lib/utils";
 import type { AshaPerformance } from "@/lib/types";
 
@@ -55,6 +57,8 @@ type Dialog =
 
 export default function AshaWorkersPage() {
   const { data, error, loading, reload } = useApi<{ workers: AshaPerformance[] }>("/api/asha");
+  // Read-only viewers see the figures only: no accounts, PINs or deleting.
+  const isAdmin = useIsAdmin();
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [notice, setNotice] = useState<{ message: string; share?: AshaLogin } | null>(null);
@@ -106,9 +110,11 @@ export default function AshaWorkersPage() {
         actions={
           <>
             <RefreshButton onClick={reload} loading={loading} />
-            <Button variant="primary" icon={UserPlus} onClick={() => setDialog({ kind: "add" })}>
-              Add ASHA worker
-            </Button>
+            {isAdmin && (
+              <Button variant="primary" icon={UserPlus} onClick={() => setDialog({ kind: "add" })}>
+                Add ASHA worker
+              </Button>
+            )}
           </>
         }
       />
@@ -148,7 +154,13 @@ export default function AshaWorkersPage() {
                 <EmptyState
                   icon={Users}
                   title={workers.length === 0 ? "No ASHA workers yet" : "No workers match this search"}
-                  message={workers.length === 0 ? "Use “Add ASHA worker” to create the first account." : "Try another search."}
+                  message={
+                    workers.length === 0
+                      ? isAdmin
+                        ? "Use “Add ASHA worker” to create the first account."
+                        : undefined
+                      : "Try another search."
+                  }
                 />
               </td>
             </tr>
@@ -176,6 +188,9 @@ export default function AshaWorkersPage() {
                     {w.childrenRegistered}
                   </Link>
                   <span className="text-slate-500"> ({pct(w.childrenScreened, w.childrenRegistered)} screened)</span>
+                  {w.babiesAssigned > 0 && (
+                    <p className="text-xs text-slate-500">+ {plural(w.babiesAssigned, "family-registered baby", "family-registered babies")} assigned</p>
+                  )}
                 </td>
                 <td className="px-4 py-3">{w.screeningsDone}</td>
                 <td className="px-4 py-3">
@@ -185,27 +200,29 @@ export default function AshaWorkersPage() {
                 <td className="px-4 py-3">{w.overdueVisits > 0 ? <Badge tone="refer">{w.overdueVisits}</Badge> : 0}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-slate-700">{w.lastActivity ? formatRelativeDate(w.lastActivity) : "Never"}</td>
                 <td className="px-4 py-3">
-                  <div className="flex flex-wrap justify-end gap-1">
-                    <Button variant="ghost" icon={Pencil} className="h-8 px-2.5 text-xs" onClick={() => setDialog({ kind: "edit", worker: w })}>
-                      Edit
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      icon={KeyRound}
-                      className="h-8 px-2.5 text-xs"
-                      onClick={() => setDialog({ kind: "pin", worker: w, pin: randomPin() })}
-                    >
-                      Reset PIN
-                    </Button>
-                    <Button
-                      variant="danger"
-                      icon={Trash2}
-                      className="h-8 px-2.5 text-xs"
-                      onClick={() => setDialog({ kind: "delete", worker: w })}
-                    >
-                      Delete
-                    </Button>
-                  </div>
+                  {isAdmin && (
+                    <div className="flex flex-wrap justify-end gap-1">
+                      <Button variant="ghost" icon={Pencil} className="h-8 px-2.5 text-xs" onClick={() => setDialog({ kind: "edit", worker: w })}>
+                        Edit
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        icon={KeyRound}
+                        className="h-8 px-2.5 text-xs"
+                        onClick={() => setDialog({ kind: "pin", worker: w, pin: randomPin() })}
+                      >
+                        Reset PIN
+                      </Button>
+                      <Button
+                        variant="danger"
+                        icon={Trash2}
+                        className="h-8 px-2.5 text-xs"
+                        onClick={() => setDialog({ kind: "delete", worker: w })}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  )}
                 </td>
               </tr>
             ))
@@ -530,6 +547,7 @@ function DeleteDialog({
   const [err, setErr] = useState<string | null>(null);
   const blockers = deletionBlockers({
     babies: worker.childrenRegistered,
+    assigned: worker.babiesAssigned,
     screenings: worker.screeningsDone,
     referrals: worker.referralsMade,
     visits: worker.followupsDone + worker.overdueVisits,
@@ -583,7 +601,8 @@ function DeleteDialog({
         <>
           <p className="text-sm text-slate-700">
             This permanently deletes the account of <span className="font-semibold">{who}</span>. They will no longer be able
-            to sign in to the app, and the ASHA ID can be given to someone else.
+            to sign in to the app, and the ASHA ID can be given to someone else. The app clears what it kept on their phone
+            the next time the phone is online with the app open.
           </p>
           <p className="mt-3 text-sm font-semibold text-rose-700">This cannot be undone.</p>
         </>

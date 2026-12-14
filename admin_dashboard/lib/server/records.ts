@@ -4,6 +4,7 @@
 import type { DocumentData, QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { db } from "@/lib/firebase-admin";
 import { normalizeGender, normalizeResult, riskFlags } from "@/lib/analytics";
+import { visitWorkerFor } from "@/lib/visit-reminders";
 import type {
   AppUser,
   ChildRow,
@@ -55,6 +56,7 @@ function toUser(doc: QueryDocumentSnapshot<DocumentData>): AppUser {
     phc: str(d.phc) ?? undefined,
     disabled: Boolean(d.disabled),
     createdAt: iso(d.createdAt) ?? undefined,
+    deletionRequestedAt: iso(d.deletionRequestedAt) ?? undefined,
   };
 }
 
@@ -98,6 +100,10 @@ export async function loadRecords(options: { withTrials?: boolean } = {}): Promi
     const risk = (d.risk ?? {}) as { nicu?: boolean; nicuDuration?: number };
     const last = d.lastScreening as { date?: unknown; type?: string; result?: string } | undefined;
     const creator = users.get(d.createdBy);
+    // The ASHA worker assigned on the dashboard; else the one who registered the baby.
+    const assignedUid = str(d.assignedAsha);
+    const assigned = assignedUid ? users.get(assignedUid) : undefined;
+    const carer = assignedUid ? assigned : creator?.role === "asha" ? creator : undefined;
     const lastResult = last ? normalizeResult(last.result) : "new";
     const base = {
       nicu: Boolean(risk.nicu),
@@ -115,10 +121,21 @@ export async function loadRecords(options: { withTrials?: boolean } = {}): Promi
       parentName: (d.parentName as string) ?? "",
       parentPhone: (d.parentPhone as string) ?? "",
       village: str(d.village),
-      district: creator?.role === "asha" ? creator.district ?? null : null,
+      district: carer?.district ?? null,
       createdBy: (d.createdBy as string) ?? "",
       registeredByName: creator?.name || null,
       registeredByRole: creator?.role ?? null,
+      assignedAsha: assignedUid
+        ? {
+            uid: assignedUid,
+            // Name copied onto the baby when assigned, if the profile is gone.
+            name: assigned?.name || str(d.assignedAshaName) || "ASHA worker",
+            ashaId: assigned?.ashaId ?? null,
+            disabled: Boolean(assigned?.disabled) || !assigned,
+          }
+        : null,
+      ashaUid: assignedUid ?? (creator?.role === "asha" ? creator.uid : null),
+      ashaName: carer?.name || (assignedUid ? str(d.assignedAshaName) : null),
       ...base,
       birthType: str(d.birthType),
       hospitalName: str(d.hospitalName),
@@ -206,6 +223,9 @@ export async function loadRecords(options: { withTrials?: boolean } = {}): Promi
     const visit = iso(d.visitDate);
     const visitDay = visit ? new Date(visit) : null;
     const overdue = !d.completed && visitDay != null && visitDay < today;
+    const ownerUid = (d.ashaId as string) ?? "";
+    const owner = users.get(ownerUid);
+    const workerUid = visitWorkerFor({ uid: ownerUid, isAsha: owner?.role === "asha" }, child?.ashaUid ?? null);
     return {
       followupId: id,
       childId: (d.childId as string) ?? "",
@@ -213,11 +233,14 @@ export async function loadRecords(options: { withTrials?: boolean } = {}): Promi
       childCode: child?.childCode ?? null,
       village: child?.village ?? null,
       district: child?.district ?? null,
-      ashaId: (d.ashaId as string) ?? "",
-      ashaName: users.get(d.ashaId)?.name || null,
+      ashaId: ownerUid,
+      ashaName: owner?.name || null,
+      workerUid,
+      workerName: workerUid ? users.get(workerUid)?.name || child?.ashaName || null : null,
       visitDate: visit,
       completed: Boolean(d.completed),
       completedAt: iso(d.completedAt),
+      completedBy: str(d.completedBy),
       notes: str(d.notes),
       purpose: str(d.purpose),
       outcome: str(d.outcome),

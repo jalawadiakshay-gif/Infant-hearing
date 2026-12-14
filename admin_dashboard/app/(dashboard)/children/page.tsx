@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { Suspense, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, Baby, ChevronRight, Download, SlidersHorizontal, X } from "lucide-react";
+import { AlertTriangle, Baby, CheckCircle2, ChevronRight, Download, MapPin, SlidersHorizontal, UserX, X } from "lucide-react";
 import {
   Button,
   Card,
   EmptyState,
   ErrorNotice,
   FilterChips,
+  Notice,
   PageHeader,
   Pagination,
   RefreshButton,
@@ -21,6 +22,10 @@ import {
   Table,
 } from "@/components/ui";
 import { RISK_LABELS } from "@/lib/analytics";
+import { needsAsha } from "@/lib/asha-assign";
+import { plural } from "@/lib/labels";
+import { VillageMatchDialog } from "@/components/assign-asha";
+import { useIsAdmin } from "@/components/auth-provider";
 import { nextStep, TEST_NAME } from "@/lib/labels";
 import { useApi } from "@/lib/use-api";
 import { ageLabel, cn, downloadCsv, formatDate, genderLabel, todayStamp } from "@/lib/utils";
@@ -58,8 +63,11 @@ function Babies() {
   const [risk, setRisk] = useState("any");
   const [district, setDistrict] = useState("all");
   const [asha, setAsha] = useState(params.get("asha") ?? "all");
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(params.get("asha") === "none");
   const [page, setPage] = useState(0);
+  const [matching, setMatching] = useState(false);
+  const isAdmin = useIsAdmin(); // only administrators assign ASHA workers
+  const [saved, setSaved] = useState<string | null>(null);
 
   const children = useMemo(() => data?.children ?? [], [data]);
 
@@ -67,11 +75,13 @@ function Babies() {
     () => [...new Set(children.map((c) => c.district).filter((d): d is string => !!d))].sort(),
     [children],
   );
+  // The worker who looks after each baby (assigned, else the one who registered it).
   const ashas = useMemo(() => {
     const m = new Map<string, string>();
-    children.forEach((c) => c.registeredByRole === "asha" && c.registeredByName && m.set(c.createdBy, c.registeredByName));
+    children.forEach((c) => c.ashaUid && c.ashaName && m.set(c.ashaUid, c.ashaName));
     return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   }, [children]);
+  const withoutAsha = useMemo(() => children.filter(needsAsha), [children]);
 
   const counts = useMemo(() => {
     const c: Record<StatusFilter, number> = { all: children.length, pass: 0, monitor: 0, refer: 0, new: 0 };
@@ -88,9 +98,9 @@ function Babies() {
       if (risk === "preterm" && !c.risks.includes("preterm")) return false;
       if (risk === "lbw" && !c.risks.some((r) => r === "lbw" || r === "vlbw")) return false;
       if (district !== "all" && c.district !== district) return false;
-      if (asha !== "all" && c.createdBy !== asha) return false;
+      if (asha === "none" ? !needsAsha(c) : asha !== "all" && c.ashaUid !== asha) return false;
       if (!q) return true;
-      return [c.name, c.parentName, c.parentPhone, c.village, c.childCode, c.rchId, c.registeredByName]
+      return [c.name, c.parentName, c.parentPhone, c.village, c.childCode, c.rchId, c.registeredByName, c.ashaName]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     });
@@ -103,20 +113,22 @@ function Babies() {
   };
 
   // Active extra filters, shown as removable chips so nothing is hidden by surprise.
-  const ashaName = ashas.find(([uid]) => uid === asha)?.[1];
+  const ashaName = asha === "none" ? "none" : ashas.find(([uid]) => uid === asha)?.[1];
   const active: { label: string; clear: () => void }[] = [
     ...(risk !== "any"
       ? [{ label: RISK_FILTERS[risk] ?? risk, clear: () => resetPage(setRisk)("any") }]
       : []),
     ...(district !== "all" ? [{ label: `District: ${district}`, clear: () => resetPage(setDistrict)("all") }] : []),
-    ...(asha !== "all" ? [{ label: `ASHA worker: ${ashaName ?? "selected"}`, clear: () => resetPage(setAsha)("all") }] : []),
+    ...(asha !== "all"
+      ? [{ label: asha === "none" ? "No ASHA worker" : `ASHA worker: ${ashaName ?? "selected"}`, clear: () => resetPage(setAsha)("all") }]
+      : []),
   ];
 
   const exportCsv = () =>
     downloadCsv(
       `Baalshravya_babies_${todayStamp()}.csv`,
       ["Child ID", "RCH / MCP no.", "Name", "Date of birth", "Sex", "Parent / guardian", "Phone", "Village", "District",
-        "Registered by", "Risk factors", "Latest result", "Last screening", "Last screening type", "Next step", "Next visit", "Registered on"],
+        "Registered by", "ASHA worker", "Risk factors", "Latest result", "Last screening", "Last screening type", "Next step", "Next visit", "Registered on"],
       filtered.map((c) => [
         c.childCode,
         c.rchId,
@@ -128,6 +140,7 @@ function Babies() {
         c.village,
         c.district,
         c.registeredByName,
+        c.ashaName ?? "None",
         c.risks.map((r) => RISK_LABELS[r]).join("; "),
         c.status === "new" ? "Not screened" : c.status,
         formatDate(c.lastScreening?.date),
@@ -160,6 +173,51 @@ function Babies() {
       {error && (
         <div className="mb-4">
           <ErrorNotice message={error} onRetry={reload} />
+        </div>
+      )}
+      {matching && (
+        <VillageMatchDialog
+          babies={withoutAsha}
+          onClose={() => setMatching(false)}
+          onSaved={(message) => {
+            setMatching(false);
+            setSaved(message);
+            reload();
+          }}
+        />
+      )}
+      {saved && (
+        <div className="mb-4">
+          <Notice tone="pass" icon={CheckCircle2}>
+            {saved}
+          </Notice>
+        </div>
+      )}
+      {withoutAsha.length > 0 && (
+        <div className="mb-4">
+          <Notice tone="monitor" icon={UserX}>
+            <p>
+              <strong>{plural(withoutAsha.length, "baby", "babies")}</strong> registered by{" "}
+              {withoutAsha.length === 1 ? "its family has" : "their families have"} no ASHA worker, so nobody visits
+              {withoutAsha.length === 1 ? " it" : " them"} or follows up their results.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button
+                icon={UserX}
+                onClick={() => {
+                  resetPage(setAsha)("none");
+                  setMoreOpen(true);
+                }}
+              >
+                Show {withoutAsha.length === 1 ? "it" : "them"}
+              </Button>
+              {isAdmin && (
+                <Button variant="primary" icon={MapPin} onClick={() => setMatching(true)}>
+                  Match by village
+                </Button>
+              )}
+            </div>
+          </Notice>
         </div>
       )}
 
@@ -209,7 +267,11 @@ function Babies() {
                 label="ASHA worker"
                 value={asha}
                 onChange={resetPage(setAsha)}
-                options={[{ value: "all", label: "All ASHA workers" }, ...ashas.map(([uid, name]) => ({ value: uid, label: name }))]}
+                options={[
+                  { value: "all", label: "All ASHA workers" },
+                  { value: "none", label: "No ASHA worker" },
+                  ...ashas.map(([uid, name]) => ({ value: uid, label: name })),
+                ]}
               />
             </div>
           )}
@@ -266,6 +328,7 @@ function Babies() {
                         {c.parentName || "—"}
                         {c.parentPhone ? ` · ${c.parentPhone}` : ""}
                       </p>
+                      <AshaLine c={c} />
                       {c.risks.length > 0 && (
                         <p className="mt-0.5 text-xs font-medium text-amber-800">Risk: {c.risks.map((r) => RISK_LABELS[r]).join(", ")}</p>
                       )}
@@ -330,6 +393,7 @@ function Babies() {
                     <td className="px-4 py-3 text-slate-700">
                       {c.village ?? "—"}
                       {c.district && <p className="text-xs text-slate-500">{c.district}</p>}
+                      <AshaLine c={c} />
                     </td>
                     <td className="px-4 py-3">
                       <ResultBadge result={c.status} />
@@ -355,6 +419,19 @@ function Babies() {
       </Card>
     </>
   );
+}
+
+/** The ASHA worker who looks after the baby, or a warning when there is none. */
+function AshaLine({ c }: { c: ChildRow }) {
+  if (needsAsha(c)) {
+    return (
+      <p className="mt-0.5 flex items-center gap-1 text-xs font-medium text-amber-800">
+        <UserX className="h-3 w-3 shrink-0" aria-hidden />
+        {c.assignedAsha?.disabled ? "ASHA worker disabled" : "No ASHA worker"}
+      </p>
+    );
+  }
+  return c.ashaName ? <p className="mt-0.5 text-xs text-slate-500">ASHA: {c.ashaName}</p> : null;
 }
 
 function MobileSkeleton() {

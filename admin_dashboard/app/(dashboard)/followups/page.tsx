@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { CalendarCheck, Download } from "lucide-react";
+import { CalendarCheck, Download, MessageCircle } from "lucide-react";
 import {
   Badge,
   Button,
@@ -17,6 +17,8 @@ import {
   SkeletonRows,
   Table,
 } from "@/components/ui";
+import { VisitRemindersDialog } from "@/components/visit-reminders";
+import { useIsAdmin } from "@/components/auth-provider";
 import { PURPOSE_LABELS, VISIT_OUTCOME_LABELS } from "@/lib/analytics";
 import { useApi } from "@/lib/use-api";
 import { downloadCsv, formatDate, todayStamp } from "@/lib/utils";
@@ -30,6 +32,8 @@ export default function HomeVisitsPage() {
   const [view, setView] = useState<View>("overdue");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
+  const [reminding, setReminding] = useState(false);
+  const isAdmin = useIsAdmin(); // reminders are sent by administrators
 
   const all = useMemo(() => data?.followups ?? [], [data]);
   const counts = useMemo(
@@ -53,7 +57,7 @@ export default function HomeVisitsPage() {
             : all;
     if (!q) return base;
     return base.filter((f) =>
-      [f.childName, f.childCode, f.ashaName, f.village, f.district].filter(Boolean).some((v) => String(v).toLowerCase().includes(q)),
+      [f.childName, f.childCode, f.workerName, f.village, f.district].filter(Boolean).some((v) => String(v).toLowerCase().includes(q)),
     );
   }, [all, view, search]);
   const rows = filtered.slice(page * PAGE, (page + 1) * PAGE);
@@ -76,7 +80,7 @@ export default function HomeVisitsPage() {
         f.completed ? VISIT_OUTCOME_LABELS[f.outcome ?? "done"] ?? "Visit done" : f.isOverdue ? "Overdue" : "Planned",
         f.isOverdue ? f.daysOverdue : "",
         formatDate(f.completedAt),
-        f.ashaName,
+        f.workerName,
         f.notes,
       ]),
     );
@@ -89,6 +93,11 @@ export default function HomeVisitsPage() {
         actions={
           <>
             <RefreshButton onClick={reload} loading={loading} />
+            {isAdmin && (
+              <Button icon={MessageCircle} onClick={() => setReminding(true)} disabled={!data || counts.overdue === 0}>
+                Remind on WhatsApp
+              </Button>
+            )}
             <Button icon={Download} onClick={exportCsv} disabled={!data || filtered.length === 0}>
               Download list (CSV)
             </Button>
@@ -159,7 +168,9 @@ export default function HomeVisitsPage() {
                     <Badge tone="brand">Planned</Badge>
                   )}
                 </td>
-                <td className="px-4 py-3 text-slate-700">{f.ashaName ?? "—"}</td>
+                <td className="px-4 py-3 text-slate-700">
+                  {f.workerName ?? <span className="text-slate-400">No ASHA worker</span>}
+                </td>
                 <td className="max-w-sm whitespace-pre-line px-4 py-3 text-slate-600">{f.notes ?? "—"}</td>
               </tr>
             ))
@@ -167,6 +178,8 @@ export default function HomeVisitsPage() {
         </Table>
         <Pagination page={page} pageSize={PAGE} total={filtered.length} onPage={setPage} />
       </Card>
+
+      {reminding && <VisitRemindersDialog followups={all} onClose={() => setReminding(false)} />}
     </>
   );
 }

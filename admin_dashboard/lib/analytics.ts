@@ -119,7 +119,7 @@ export function attentionItems(
     childName: c.name,
     childCode: c.childCode,
     village: c.village,
-    ashaName: c.registeredByName,
+    ashaName: c.ashaName,
   });
 
   for (const f of followups) {
@@ -178,6 +178,12 @@ export function attentionItems(
 }
 
 /** Programme indicators for activity inside [from, to). */
+/**
+ * Programme figures for a period. For one ASHA worker pass her own records,
+ * plus every screening and baby in `context`: a baby's first screening then
+ * counts for her only when it was hers (not the family's own questionnaire),
+ * and the age at screening is known for the babies assigned to her too.
+ */
 export function indicators(
   from: Date,
   to: Date,
@@ -185,6 +191,7 @@ export function indicators(
   screenings: ScreeningRow[],
   referrals: ReferralRow[],
   followups: FollowupRow[],
+  context: { allScreenings?: ScreeningRow[]; allChildren?: ChildRow[] } = {},
 ): ProgrammeIndicators {
   const inRange = (iso: string | null | undefined) => {
     if (!iso) return false;
@@ -193,17 +200,20 @@ export function indicators(
   };
   const periodScreenings = screenings.filter((s) => inRange(s.date));
 
-  const first = new Map<string, string>();
-  for (const s of screenings) {
+  // First-ever screening of each baby; counted when it is one of `screenings`.
+  const first = new Map<string, ScreeningRow>();
+  for (const s of context.allScreenings ?? screenings) {
     if (!s.date) continue;
     const cur = first.get(s.childId);
-    if (!cur || s.date < cur) first.set(s.childId, s.date);
+    if (!cur || s.date < (cur.date ?? "")) first.set(s.childId, s);
   }
-  const dob = new Map(children.map((c) => [c.childId, c.dob]));
+  const counted = new Set(screenings.map((s) => s.screeningId));
+  const dob = new Map((context.allChildren ?? children).map((c) => [c.childId, c.dob]));
   let firsts = 0;
   let by1 = 0;
-  for (const [childId, date] of first) {
-    if (!inRange(date)) continue;
+  for (const [childId, s] of first) {
+    const date = s.date as string;
+    if (!counted.has(s.screeningId) || !inRange(date)) continue;
     firsts++;
     const b = dob.get(childId);
     if (b && new Date(date) <= addMonths(b, 1)) by1++;

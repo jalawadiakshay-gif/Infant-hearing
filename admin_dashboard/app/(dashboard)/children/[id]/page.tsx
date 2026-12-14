@@ -18,6 +18,7 @@ import {
   Pencil,
   Play,
   Printer,
+  UserCheck,
   XCircle,
 } from "lucide-react";
 import {
@@ -37,6 +38,8 @@ import {
 import VideoModal, { aiLabel, answerLabel, disagrees, fmtMs, soundLabel, type VideoTarget } from "@/components/video-modal";
 import { ReportButton, reportTarget, useReportViewer, type ReportTarget } from "@/components/report-viewer";
 import ReferralDialog from "@/components/referral-dialog";
+import { useIsAdmin } from "@/components/auth-provider";
+import { AssignAshaDialog } from "@/components/assign-asha";
 import { PURPOSE_LABELS, REFERRAL_STATUS_LABELS, RISK_LABELS, VISIT_OUTCOME_LABELS } from "@/lib/analytics";
 import { nextStep, RESULT_HELP, TEST_HELP, TEST_NAME } from "@/lib/labels";
 import { QUESTIONS, SECTION_TITLES } from "@/lib/question-bank";
@@ -62,6 +65,10 @@ export default function BabyRecordPage() {
   const { openReport, viewer } = useReportViewer();
   const [video, setVideo] = useState<VideoTarget | null>(null);
   const [editing, setEditing] = useState<ReferralRow | null>(null);
+  const [assigning, setAssigning] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  // Read-only viewers get no buttons that change records (the server refuses them too).
+  const isAdmin = useIsAdmin();
 
   if (loading && !data) {
     return (
@@ -92,6 +99,17 @@ export default function BabyRecordPage() {
     <>
       {viewer}
       {video && <VideoModal target={video} onClose={() => setVideo(null)} />}
+      {assigning && (
+        <AssignAshaDialog
+          child={child}
+          onClose={() => setAssigning(false)}
+          onSaved={(message) => {
+            setAssigning(false);
+            setSaved(message);
+            reload();
+          }}
+        />
+      )}
       {editing && (
         <ReferralDialog
           referral={editing}
@@ -122,13 +140,25 @@ export default function BabyRecordPage() {
           <ErrorNotice message={error} onRetry={reload} />
         </div>
       )}
+      {saved && (
+        <div className="no-print mb-4">
+          <Notice tone="pass" icon={CheckCircle2}>
+            {saved}
+          </Notice>
+        </div>
+      )}
 
-      <Summary child={child} latestReport={latestReport} onOpenReport={openReport} />
+      <Summary
+        child={child}
+        latestReport={latestReport}
+        onOpenReport={openReport}
+        onAssign={isAdmin ? () => setAssigning(true) : undefined}
+      />
 
       <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-3">
         <div className="min-w-0 space-y-6 xl:col-span-2">
           <ScreeningsSection screenings={screenings} onReport={openReport} onVideo={setVideo} />
-          <ReferralSection referrals={referrals} onEdit={setEditing} />
+          <ReferralSection referrals={referrals} onEdit={isAdmin ? setEditing : undefined} />
           <VisitsSection followups={followups} />
         </div>
         <div className="min-w-0 space-y-6">
@@ -153,10 +183,13 @@ function Summary({
   child,
   latestReport,
   onOpenReport,
+  onAssign,
 }: {
   child: ChildRow;
   latestReport: ScreeningRow | null;
   onOpenReport: (t: ReportTarget) => void;
+  /** Absent for read-only viewers. */
+  onAssign?: () => void;
 }) {
   const step = nextStep(child);
   return (
@@ -184,6 +217,11 @@ function Summary({
           <InfoItem label="Risk factors at birth">
             {child.risks.length === 0 ? "None recorded" : child.risks.map((r) => RISK_LABELS[r]).join(", ")}
           </InfoItem>
+          <div className="sm:col-span-2">
+            <InfoItem label="ASHA worker">
+              <AshaWorker child={child} onAssign={onAssign} />
+            </InfoItem>
+          </div>
         </dl>
       </Card>
 
@@ -215,6 +253,38 @@ function Summary({
         )}
       </section>
     </div>
+  );
+}
+
+/** Who looks after the baby, and (administrators) the button to choose or change the worker. */
+function AshaWorker({ child, onAssign }: { child: ChildRow; onAssign?: () => void }) {
+  const a = child.assignedAsha;
+  const byAsha = child.registeredByRole === "asha";
+  return (
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {a ? (
+        <span>
+          {a.name}
+          {a.ashaId && <span className="ml-1 font-mono text-xs text-slate-500">{a.ashaId}</span>}
+          {a.disabled ? (
+            <span className="ml-1 text-xs font-semibold text-rose-700">(account disabled — choose another worker)</span>
+          ) : (
+            <span className="ml-1 text-xs text-slate-500">(assigned)</span>
+          )}
+        </span>
+      ) : byAsha ? (
+        <span>
+          {child.registeredByName ?? "—"} <span className="text-xs text-slate-500">(registered the baby)</span>
+        </span>
+      ) : (
+        <span className="text-amber-800">None yet — the family registered this baby</span>
+      )}
+      {onAssign && (
+        <Button variant="ghost" icon={UserCheck} className="no-print -my-1 h-8 px-2 text-sm" onClick={onAssign}>
+          {a || byAsha ? "Change" : "Choose a worker"}
+        </Button>
+      )}
+    </span>
   );
 }
 
@@ -324,8 +394,8 @@ function BoaDetails({ s, onVideo, title }: { s: ScreeningRow; onVideo: (v: Video
       )}
       {flagged > 0 && (
         <Notice tone="monitor">
-          In {flagged} trial{flagged > 1 ? "s" : ""} the person watching changed the AI&apos;s answer. Review those
-          moments in the video.
+          In {flagged} trial{flagged > 1 ? "s" : ""}{" "}
+          the person watching changed the AI&apos;s answer. Review those moments in the video.
         </Notice>
       )}
       {trials.length === 0 ? (
@@ -458,7 +528,7 @@ const STEP_SHORT: Record<ReferralStatus, string> = {
   resolved: "Closed",
 };
 
-function ReferralSection({ referrals, onEdit }: { referrals: ReferralRow[]; onEdit: (r: ReferralRow) => void }) {
+function ReferralSection({ referrals, onEdit }: { referrals: ReferralRow[]; onEdit?: (r: ReferralRow) => void }) {
   return (
     <Card title="Hospital referral" subtitle="Hospital hearing test (OAE / ABR). Goal: tested by 3 months of age.">
       {referrals.length === 0 ? (
@@ -480,9 +550,11 @@ function ReferralSection({ referrals, onEdit }: { referrals: ReferralRow[]; onEd
                       {r.ashaName ? ` by ${r.ashaName}` : ""}
                     </p>
                   </div>
-                  <Button icon={Pencil} onClick={() => onEdit(r)} className="no-print">
-                    Update
-                  </Button>
+                  {onEdit && (
+                    <Button icon={Pencil} onClick={() => onEdit(r)} className="no-print">
+                      Update
+                    </Button>
+                  )}
                 </div>
                 <ol className="flex flex-wrap items-center gap-y-2" aria-label="Referral progress">
                   {STEPS.map((st, i) => {

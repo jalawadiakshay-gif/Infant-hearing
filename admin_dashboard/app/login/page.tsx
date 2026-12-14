@@ -5,6 +5,7 @@ import { sendPasswordResetEmail, signInWithEmailAndPassword } from "firebase/aut
 import { Eye, EyeOff, Loader2, Lock, Mail, ShieldCheck } from "lucide-react";
 import { auth } from "@/lib/firebase";
 import { inputClass } from "@/components/ui";
+import { useAuth } from "@/components/auth-provider";
 import { LogoMark } from "@/components/logo";
 import { cn } from "@/lib/utils";
 
@@ -27,6 +28,7 @@ function friendlyError(code: string): string {
 }
 
 export default function LoginPage() {
+  const { idleSignedOut } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -95,6 +97,12 @@ export default function LoginPage() {
           </div>
 
           <form onSubmit={handleLogin} className="space-y-4" noValidate>
+            {idleSignedOut && !error && (
+              <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                You were signed out because the dashboard was not used for 30 minutes. This protects babies&apos;
+                health records on shared computers. Please sign in again.
+              </div>
+            )}
             {error && (
               <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
                 {error}

@@ -23,3 +23,7 @@ test("the reasons are counted in plain words", () => {
     "2 home visits",
   ]);
 });
+
+test("babies assigned to the worker also block deletion", () => {
+  assert.deepEqual(deletionBlockers({ babies: 0, screenings: 0, referrals: 0, visits: 0, assigned: 2 }), ["2 babies assigned"]);
+});

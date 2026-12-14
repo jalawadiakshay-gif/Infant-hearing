@@ -1,16 +1,17 @@
 export const dynamic = "force-dynamic";
 
-import { requireAdmin } from "@/lib/require-admin";
+import { requireStaff } from "@/lib/require-admin";
+import { scopeRecords } from "@/lib/server/scope";
 import { loadRecords, serverError } from "@/lib/server/records";
 import { addMonths, attentionItems } from "@/lib/analytics";
 import type { OverviewData, ResultLevel } from "@/lib/types";
 
 /** Home page: headline numbers, the to-do list and the latest screening reports. */
 export async function GET(req: Request) {
-  const auth = await requireAdmin(req);
+  const auth = await requireStaff(req);
   if ("error" in auth) return auth.error;
   try {
-    const { ashas, children, screenings, referrals, followups } = await loadRecords();
+    const { users, ashas, children, screenings, referrals, followups } = scopeRecords(await loadRecords(), auth);
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
@@ -74,6 +75,9 @@ export async function GET(req: Request) {
             .map((s) => s.conductedBy),
         ).size,
         screeningsThisMonth: screenings.filter((s) => s.date && new Date(s.date) >= startOfMonth).length,
+        // Administrators only (viewers do not see parents' accounts).
+        deletionRequests:
+          auth.role === "admin" ? [...users.values()].filter((u) => u.role === "parent" && u.deletionRequestedAt).length : 0,
       },
       attention: attention.slice(0, 50),
       latest,
