@@ -4,9 +4,14 @@ rules_version = '2';
 //
 // Parents and ASHA workers can read and change only their own profile, the
 // babies they registered, and the screenings, follow-ups and referrals of
-// those babies. Nobody can delete records from the app. The admin dashboard
-// reads and writes through the Admin SDK on its server, which these rules do
-// not restrict.
+// those babies. The programme can also assign a baby (usually one its family
+// registered) to an ASHA worker from the admin dashboard; that worker can
+// then read and work on the baby like the person who registered it. Nobody
+// can delete records from the app, and only the dashboard can assign. What a
+// saved test found cannot be changed, and an ASHA worker cannot change the
+// parts of her profile the programme manages. The admin dashboard reads and
+// writes through the Admin SDK on its server, which these rules do not
+// restrict.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -22,16 +27,32 @@ service cloud.firestore {
       return /databases/$(database)/documents/children/$(childId);
     }
 
-    // True when the signed-in user registered this baby.
-    function ownsChild(childId) {
+    // True when the signed-in user registered this baby or is the ASHA
+    // worker assigned to it.
+    function canWorkOn(childId) {
       return childId is string
           && exists(childDoc(childId))
-          && get(childDoc(childId)).data.createdBy == me();
+          && (get(childDoc(childId)).data.createdBy == me()
+              || get(childDoc(childId)).data.get('assignedAsha', null) == me());
     }
 
     // The field keeps its stored value (also when it is not sent at all).
     function unchanged(field) {
       return request.resource.data.get(field, null) == resource.data.get(field, null);
+    }
+
+    // Who looks after a baby: set by the admin dashboard only.
+    function assignmentFields() {
+      return ['assignedAsha', 'assignedAshaName', 'assignedAshaPhone', 'assignedAt'];
+    }
+
+    // The parts of an ASHA worker's profile the programme manages on the
+    // dashboard: her ASHA ID (her login), her area, and whether the account
+    // is switched off. The dashboard uses the district to decide which
+    // district's staff see her babies.
+    function unchangedProgrammeFields() {
+      return unchanged('ashaId') && unchanged('district') && unchanged('village')
+          && unchanged('phc') && unchanged('disabled');
     }
 
     match /users/{userId} {
@@ -40,54 +61,88 @@ service cloud.firestore {
       // profiles are created by the dashboard, and no one can change a role.
       allow create: if signedIn() && userId == me()
           && request.resource.data.get('role', 'parent') == 'parent';
+      // Everyone can edit their own name, phone, language and so on; an ASHA
+      // worker cannot change the fields the programme manages.
       allow update: if signedIn() && userId == me()
           && (unchanged('role')
               || (resource.data.get('role', null) == null
-                  && request.resource.data.get('role', 'parent') == 'parent'));
+                  && request.resource.data.get('role', 'parent') == 'parent'))
+          && (resource.data.get('role', null) != 'asha' || unchangedProgrammeFields());
       allow delete: if false;
     }
 
     match /children/{childId} {
-      allow read: if signedIn() && resource.data.createdBy == me();
-      allow create: if signedIn() && request.resource.data.createdBy == me();
-      allow update: if signedIn() && resource.data.createdBy == me() && unchanged('createdBy');
+      allow read: if signedIn()
+          && (resource.data.createdBy == me() || resource.data.get('assignedAsha', null) == me());
+      allow create: if signedIn()
+          && request.resource.data.createdBy == me()
+          && !request.resource.data.keys().hasAny(assignmentFields());
+      allow update: if signedIn()
+          && (resource.data.createdBy == me() || resource.data.get('assignedAsha', null) == me())
+          && unchanged('createdBy')
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(assignmentFields());
       allow delete: if false;
     }
 
     match /screenings/{screeningId} {
       allow read: if signedIn()
-          && (resource.data.conductedBy == me() || ownsChild(resource.data.childId));
+          && (resource.data.conductedBy == me() || canWorkOn(resource.data.childId));
       allow create: if signedIn()
           && request.resource.data.conductedBy == me()
-          && ownsChild(request.resource.data.childId);
+          && canWorkOn(request.resource.data.childId);
+      // What the test found (its type, result, questionnaire answers and
+      // BOA trials) cannot be changed once saved. The person who did the
+      // test can still add the links to its report and video, and a retried
+      // save with the same findings still goes through.
       allow update: if signedIn()
           && resource.data.conductedBy == me()
-          && unchanged('conductedBy') && unchanged('childId');
+          && unchanged('conductedBy') && unchanged('childId')
+          && unchanged('type') && unchanged('result') && unchanged('q') && unchanged('b');
       allow delete: if false;
     }
 
     match /followups/{followupId} {
       allow read: if signedIn()
-          && (resource.data.ashaId == me() || ownsChild(resource.data.childId));
+          && (resource.data.ashaId == me() || canWorkOn(resource.data.childId));
       allow create: if signedIn()
           && request.resource.data.ashaId == me()
-          && ownsChild(request.resource.data.childId);
+          && canWorkOn(request.resource.data.childId);
+      // A visit stays with its baby and its owner; whoever closes it can
+      // only record themselves as having done it.
       allow update: if signedIn()
-          && (resource.data.ashaId == me() || ownsChild(resource.data.childId))
-          && unchanged('childId');
+          && (resource.data.ashaId == me() || canWorkOn(resource.data.childId))
+          && unchanged('childId') && unchanged('ashaId')
+          && (unchanged('completedBy') || request.resource.data.completedBy == me());
       allow delete: if false;
     }
 
     match /referrals/{referralId} {
       allow read: if signedIn()
-          && (resource.data.ashaId == me() || ownsChild(resource.data.childId));
+          && (resource.data.ashaId == me() || canWorkOn(resource.data.childId));
       allow create: if signedIn()
           && request.resource.data.ashaId == me()
-          && ownsChild(request.resource.data.childId);
+          && canWorkOn(request.resource.data.childId);
       allow update: if signedIn()
-          && (resource.data.ashaId == me() || ownsChild(resource.data.childId))
-          && unchanged('childId');
+          && (resource.data.ashaId == me() || canWorkOn(resource.data.childId))
+          && unchanged('childId') && unchanged('ashaId');
       allow delete: if false;
+    }
+
+    // The newest and the oldest allowed app version, for the "please update"
+    // prompt. Set from the admin dashboard; read by the app also before
+    // sign-in. Holds no personal data.
+    match /config/app {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Accounts deleted on the admin dashboard, by their random account ID.
+    // A phone that still holds a deleted account's records looks its own ID
+    // up here (also after Firebase signed it out) and removes them. Holds
+    // only the time of deletion; cannot be listed.
+    match /deletedAccounts/{uid} {
+      allow get: if true;
+      allow list, write: if false;
     }
 
     // Anything else (old or unknown collections) is closed to the app.

@@ -1,33 +1,54 @@
 rules_version = '2';
 
-// Baalshravya — screening media (clinical PDF reports and, only with the
-// guardian's consent, session videos). Files sit under the screening's random
-// ID; signed-in users can upload and fetch a file by its exact path, but no
-// one can list the folders or delete files from the app. The admin dashboard
+// Baalshravya — screening media: the clinical PDF report and, only with the
+// guardian's consent, the session video of a test. The files sit under the
+// screening's random ID with fixed names: screenings/{id}/report.pdf and
+// screenings/{id}/video.mp4.
+//
+// Only the person who did the test (the screening's conductedBy) can upload
+// or replace its files, and only once the screening itself is in Firestore.
+// The people who can open the screening in the app (who did the test, who
+// registered the baby, the ASHA worker assigned to the baby) can fetch them.
+// No one can list folders or delete files from the app. The admin dashboard
 // reads files through the Admin SDK on its server.
+//
+// These rules read Firestore (at most two documents per check, the limit
+// Firebase sets): the first deploy asks to let Cloud Storage read Firestore.
 service firebase.storage {
   match /b/{bucket}/o {
 
+    function screening(id) {
+      return firestore.get(/databases/(default)/documents/screenings/$(id));
+    }
+
+    // The signed-in user did this test. False (an error) while the
+    // screening has not reached Firestore yet; the app then retries later.
+    function didTest(id) {
+      return screening(id).data.conductedBy == request.auth.uid;
+    }
+
+    // The signed-in user registered the baby or is the ASHA worker the
+    // programme assigned to it.
+    function looksAfterBaby(childId) {
+      let baby = firestore.get(/databases/(default)/documents/children/$(childId));
+      return baby.data.get('createdBy', null) == request.auth.uid
+          || baby.data.get('assignedAsha', null) == request.auth.uid;
+    }
+
     match /screenings/{screeningId}/{fileName} {
-      allow get: if request.auth != null;
+      allow get: if request.auth != null
+          && (didTest(screeningId) || looksAfterBaby(screening(screeningId).data.childId));
       allow list: if false;
       allow create, update: if request.auth != null
+          && didTest(screeningId)
           && request.resource.size < 50 * 1024 * 1024
-          && (request.resource.contentType.matches('video/.*')
-              || request.resource.contentType == 'application/pdf');
+          && ((fileName == 'report.pdf' && request.resource.contentType == 'application/pdf')
+              || (fileName == 'video.mp4' && request.resource.contentType.matches('video/.*')));
       allow delete: if false;
     }
 
-    // Older review clips (kept readable for clinicians, never listable).
-    match /boa-review-clips/{fileName} {
-      allow get: if request.auth != null;
-      allow list: if false;
-      allow create, update: if request.auth != null
-          && request.resource.size < 500 * 1024
-          && request.resource.contentType.matches('video/.*');
-      allow delete: if false;
-    }
-
+    // Anything else (including the old, unused boa-review-clips folder) is
+    // closed to the app.
     match /{allPaths=**} {
       allow read, write: if false;
     }
